@@ -1,0 +1,4 @@
+.{ .name = .quill, .version = "0.1.0", .minimum_zig_version = "0.15.2", .fingerprint = 0x943b97bb5570b946, .paths = .{ "build.zig", "build.zig.zon", "src", "tests", "proto", "native" }, .dependencies = .{
+    .zstd = .{ .url = "https://github.com/facebook/zstd/archive/refs/tags/v1.5.7.tar.gz", .hash = "N-V-__8AAPZ7fwBg4JoCzM_0o2A8wxH2hsUUeiU1iuZv53L5" },
+    .httpz = .{ .url = "https://github.com/karlseguin/http.zig/archive/f059d0f9318eff0aeb33572ddfc4898815d468d9.tar.gz", .hash = "httpz-0.0.0-PNVzrI5PBwDFbeKa0SCKW2XXaPPcbujJZed3n3NLSP4t" },
+} }

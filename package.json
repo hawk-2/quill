@@ -1,0 +1,21 @@
+{
+  "name": "quill-workspace",
+  "private": true,
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "web/apps/*",
+    "web/packages/*"
+  ],
+  "scripts": {
+    "format": "zig fmt src tests build.zig build.zig.zon && prettier --write package.json web tests/**/*.ts tsconfig.json",
+    "lint": "zig fmt --check src tests build.zig build.zig.zon && prettier --check package.json web tests/**/*.ts tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests/integration",
+    "build": "zig build proto && bun run typecheck"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/bun": "1.4.5",
+    "prettier": "3.6.2"
+  }
+}

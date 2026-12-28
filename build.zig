@@ -1,0 +1,60 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const opts = .{ .target = target, .optimize = optimize };
+    const zstd = b.dependency("zstd", .{});
+    const core = b.addModule("quilldoc", .{
+        .root_source_file = b.path("src/quilldoc/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    core.addIncludePath(zstd.path("lib"));
+    core.addCSourceFiles(.{ .root = zstd.path("lib"), .flags = &.{ "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0" }, .files = &.{
+        "common/debug.c",
+        "common/entropy_common.c",
+        "common/error_private.c",
+        "common/fse_decompress.c",
+        "common/pool.c",
+        "common/threading.c",
+        "common/xxhash.c",
+        "common/zstd_common.c",
+        "compress/fse_compress.c",
+        "compress/hist.c",
+        "compress/huf_compress.c",
+        "compress/zstd_compress.c",
+        "compress/zstd_compress_literals.c",
+        "compress/zstd_compress_sequences.c",
+        "compress/zstd_compress_superblock.c",
+        "compress/zstd_double_fast.c",
+        "compress/zstd_fast.c",
+        "compress/zstd_lazy.c",
+        "compress/zstd_ldm.c",
+        "compress/zstd_opt.c",
+        "compress/zstd_preSplit.c",
+        "compress/zstdmt_compress.c",
+        "decompress/huf_decompress.c",
+        "decompress/zstd_ddict.c",
+        "decompress/zstd_decompress.c",
+        "decompress/zstd_decompress_block.c",
+    } });
+    b.installArtifact(b.addLibrary(.{ .name = "quilldoc", .root_module = core }));
+    const test_step = b.step("test", "Run unit, integration and conformance tests");
+    const fixtures = b.step("conformance", "Run QuillDoc fixtures");
+    const unit = b.addTest(.{ .root_module = core });
+    test_step.dependOn(&b.addRunArtifact(unit).step);
+    const httpz = b.dependency("httpz", opts).module("httpz");
+    const integration = b.createModule(.{ .root_source_file = b.path("tests/integration/httpz.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    integration.addImport("httpz", httpz);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = integration })).step);
+    const suite = b.createModule(.{ .root_source_file = b.path("tests/conformance/container.zig"), .target = target, .optimize = optimize });
+    suite.addImport("quilldoc", core);
+    fixtures.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = suite })).step);
+    test_step.dependOn(fixtures);
+    const protoc = b.addSystemCommand(&.{ "protoc", "-I", b.pathFromRoot("proto") });
+    const descriptor = protoc.addPrefixedOutputFileArg("--descriptor_set_out=", "quill.pb");
+    protoc.addFileArg(b.path("proto/artifact.proto"));
+    b.step("proto", "Generate internal descriptors").dependOn(&b.addInstallFile(descriptor, "proto/quill.pb").step);
+}

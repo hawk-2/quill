@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "module": "Preserve",
+    "target": "ESNext",
+    "types": ["bun"],
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["tests/**/*.ts", "web/**/*.ts"]
+}

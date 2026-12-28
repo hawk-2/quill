@@ -1,0 +1,12 @@
+syntax = "proto3";
+package quill.v1;
+
+// Immutable input for workers. Consumers must check UUID and hash lengths.
+message DocumentArtifact {
+  bytes document_id = 1;
+  bytes revision_id = 2;
+  string bucket = 3;
+  string object_name = 4;
+  uint64 generation = 5;
+  bytes blake3 = 6;
+}

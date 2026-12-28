@@ -29,3 +29,7 @@ Linux x86_64 first. No installed Zig, Bun, protoc or pkg-config records for the 
 |SymEngine|Optional C wrapper over C++, check MIT and arithmetic backend terms|
 
 Only format dependencies belong in browser builds. Full transitive notices, vulnerability review, SBOM, contributor and release permissions remain open.
+
+## M0 in progress
+
+Verified Zig 0.15.2 on Linux x86_64. zig build proto test passed 13 steps and two tests (httpz init/router/deinit with leak detection, BLAKE3 reference digest). Fixed protoc include prefix mismatch. Bun 1.4.5 strict typecheck and one descriptor-based wire round trip passed. This exercises protoc itself, not Zig generated bindings or a live server. CI definition added, hosted result unverified. Frontend packages reserve workspace names only. E2E and app builds await reader work.
