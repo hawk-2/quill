@@ -2,7 +2,7 @@ Hawk² Community License
 
 Version 1.0
 
-Copyright (c) [year] [copyright holders]
+Copyright (c) 2027 hawk²
 
 1. Definitions
 
