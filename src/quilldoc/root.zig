@@ -8,3 +8,15 @@ pub fn hash(bytes: []const u8) Hash {
     std.crypto.hash.Blake3.hash(bytes, &digest, .{});
     return digest;
 }
+
+pub const wire = @import("wire.zig");
+pub const frame = @import("frame.zig");
+
+pub fn validId(id: Id) bool {
+    return id[6] >> 4 == 7 and id[8] >> 6 == 2;
+}
+
+test {
+    _ = wire;
+    _ = frame;
+}
