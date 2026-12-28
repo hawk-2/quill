@@ -11,6 +11,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    const unicode = b.dependency("utf8proc", .{});
+    core.addIncludePath(unicode.path(""));
+    core.addCSourceFile(.{ .file = unicode.path("utf8proc.c"), .flags = &.{"-DUTF8PROC_STATIC"} });
     core.addIncludePath(zstd.path("lib"));
     core.addCSourceFiles(.{ .root = zstd.path("lib"), .flags = &.{ "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0" }, .files = &.{
         "common/debug.c",

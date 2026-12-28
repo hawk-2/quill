@@ -217,3 +217,74 @@ test "payload registry rejects unknown required fields, broken inline nesting an
     _ = try Revision.parse(try c.parse(deleted));
     try std.testing.expectError(bad, Revision.parse(try c.parse(deleted[0 .. deleted.len - 1] ++ "\x02")));
 }
+
+fn nonzero32(item: c.Item) !u32 {
+    try item.expect(.uint);
+    if (item.n == 0 or item.n > std.math.maxInt(u32)) return bad;
+    return @intCast(item.n);
+}
+
+pub const Source = struct {
+    id: u32,
+    media_type: []const u8,
+    digest: q.Hash,
+    label: []const u8,
+    uri: ?[]const u8,
+
+    pub fn parse(item: c.Item) !Source {
+        const f = try Fields.parse(item, 0x3e);
+        const digest = try f.get(3, .bytes);
+        try checkBytes(digest, 32);
+        const uri = f.slots[5] orelse return bad;
+        return .{ .id = try nonzero32(try f.get(1, .uint)), .media_type = try f.text(2), .digest = digest.body[0..32].*, .label = try f.text(4), .uri = if (uri.kind == .simple and uri.n == 22) null else try f.text(5) };
+    }
+};
+
+pub const Manifest = struct {
+    title: []const u8,
+    authors: c.Item,
+    edition: []const u8,
+    language: []const u8,
+    root: q.Id,
+    indexes: [8]u32,
+    sources: c.Item,
+    rights: []const u8,
+    previous: ?q.Id,
+    maps: c.Item,
+    publisher: []const u8,
+    isbn: []const u8,
+
+    /// Views borrow the manifest. Scratch holds one u32 per source during validation.
+    pub fn parse(b: []const u8, h: w.Header, scratch: []u32) !Manifest {
+        if (b.len > 16 << 20) return bad;
+        const f = try Fields.parse(try c.parse(b), 0x7ffe);
+        if (!std.mem.eql(u8, &try f.id(1), &h.document) or !std.mem.eql(u8, &try f.id(2), &h.revision)) return bad;
+        const authors = try f.get(4, .array);
+        var it = authors.children();
+        while (it.rest.len > 0) try (try it.next()).expect(.text);
+        const roots = try f.get(8, .map);
+        if (roots.n != 8) return bad;
+        it = roots.children();
+        var indexes: [8]u32 = undefined;
+        for (&indexes, 1..) |*id, k| {
+            if (try nonzero32(try it.next()) != k) return bad;
+            id.* = try nonzero32(try it.next());
+        }
+        const sources = try f.get(9, .array);
+        if (sources.n > scratch.len) return error.ResourceLimit;
+        const ids = scratch[0..@intCast(sources.n)];
+        it = sources.children();
+        for (ids) |*id| id.* = (try Source.parse(try it.next())).id;
+        std.mem.sortUnstable(u32, ids, {}, std.sort.asc(u32));
+        for (ids, 0..) |id, i| if (i > 0 and ids[i - 1] == id) return bad;
+        const prev = f.slots[11] orelse return bad;
+        const previous = if (prev.kind == .simple and prev.n == 22) null else try f.id(11);
+        const maps = try f.get(12, .array);
+        if (previous == null and maps.n != 0) return bad;
+        it = maps.children();
+        while (it.rest.len > 0) _ = try nonzero32(try it.next());
+        const lang = try f.text(6);
+        if (lang.len == 0) return bad;
+        return .{ .title = try f.text(3), .authors = authors, .edition = try f.text(5), .language = lang, .root = try f.id(7), .indexes = indexes, .sources = sources, .rights = try f.text(10), .previous = previous, .maps = maps, .publisher = try f.text(13), .isbn = try f.text(14) };
+    }
+};

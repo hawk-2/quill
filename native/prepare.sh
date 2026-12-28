@@ -27,3 +27,5 @@ fetch zlib.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df
 fetch xml.tar.xz 7ce458a0affeb83f0b55f1f4f9e0e55735dbfc1a9de124ee86fb4a66b597203a https://download.gnome.org/sources/libxml2/2.14/libxml2-2.14.6.tar.xz
 fetch zip.tar.xz 8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097b https://libzip.org/download/libzip-1.11.4.tar.xz
 for archive in cmake.tar.gz zlib.tar.gz xml.tar.xz zip.tar.xz; do tar xf "$archive"; done
+fetch utf8proc.tgz 6f4f1b639daa6dca9f80bc5db1233e9cbaa31a67790887106160b33ef743f136 https://codeload.github.com/JuliaStrings/utf8proc/tar.gz/refs/tags/v2.10.0
+./zig fetch ./utf8proc.tgz

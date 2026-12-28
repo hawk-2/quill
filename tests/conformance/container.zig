@@ -58,3 +58,51 @@ test "rehashed directory cannot authorize overlap, duplicate IDs or wrapping off
     for ([_]w.Limits{ .{ .entries = 11 }, .{ .file_bytes = 100 }, .{ .decoded_bytes = 20 }, .{ .scratch_bytes = 1 } }) |limits|
         try t.expectError(error.ResourceLimit, w.verifyLayout(t.allocator, golden, limits));
 }
+
+fn chunk(id: u32, kind: u16) ![]const u8 {
+    if (id == 0 or id > 12) return error.UnresolvedReference;
+    const e = try w.Entry.parse(golden[golden.len - 768 + (id - 1) * 64 ..][0..64]);
+    if (e.kind != kind or e.id != id or e.codec != 0) return error.InvalidFormat;
+    return golden[@intCast(e.offset)..][0..@intCast(e.stored)];
+}
+
+test "manifest roots resolve ordinal zero and exact node envelope" {
+    const h = try w.verifyLayout(t.allocator, golden, .{});
+    const manifest = try q.schema.Manifest.parse(try chunk(1, 1), h, &.{});
+    try t.expectEqualStrings("Q", manifest.title);
+    for (manifest.indexes, 1..) |id, k| {
+        const kind: q.index.Kind = @enumFromInt(k);
+        var storage: [1]q.index.Descriptor = undefined;
+        const root = try q.index.Root.parse(kind, try chunk(id, 2), &storage);
+        const key = q.index.Key{ .first = if (k == 1) &manifest.root else "" };
+        const d = try root.select(key) orelse {
+            try t.expect(k != 1 and k != 8);
+            continue;
+        };
+        const page = try q.index.Page.parse(kind, try chunk(d.chunk, 3), d.fence);
+        const value = try page.find(key) orelse return error.UnresolvedReference;
+        if (kind == .reading) {
+            try t.expectEqualSlices(u8, &manifest.root, value);
+        } else {
+            try t.expectEqual(q.index.Kind.node, kind);
+            const bytes = try chunk(w.read(u32, value), 4);
+            try t.expectEqual(0, w.read(u32, value[4..]));
+            try t.expectEqual(bytes.len, w.read(u32, value[8..]));
+            const record = try q.schema.Record.parse(bytes, &.{});
+            try t.expectEqual(q.schema.NodeType.document, record.kind);
+            try t.expectEqual(manifest.root, record.id);
+        }
+    }
+}
+
+test "malformed page packing and mismatched fences" {
+    const raw = try chunk(10, 3);
+    var b: [52]u8 = undefined;
+    @memcpy(&b, raw);
+    try t.expectError(error.InvalidFormat, q.index.Page.parse(.node, &b, ""));
+    for ([_]usize{ 8, 12, 16, 20 }) |off| {
+        b[off] ^= 1;
+        try t.expectError(error.InvalidFormat, q.index.Page.parse(.node, &b, b[24..40]));
+        b[off] ^= 1;
+    }
+}
