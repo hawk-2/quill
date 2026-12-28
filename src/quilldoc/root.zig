@@ -12,6 +12,7 @@ pub fn hash(bytes: []const u8) Hash {
 pub const cbor = @import("cbor.zig");
 pub const schema = @import("schema.zig");
 pub const index = @import("index.zig");
+pub const writer = @import("writer.zig");
 pub const wire = @import("wire.zig");
 pub const frame = @import("frame.zig");
 

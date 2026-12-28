@@ -67,7 +67,7 @@ pub const Entry = struct {
         return e;
     }
 
-    fn check(e: Entry) !void {
+    pub fn check(e: Entry) !void {
         if (e.id == 0 or e.offset % 8 != 0 or e.offset < 128 or e.stored == 0 or e.decoded == 0) return error.InvalidFormat;
         if (e.codec == 0 and e.stored != e.decoded) return error.InvalidFormat;
         if (e.codec > 1 and !e.optional) return error.Unsupported;

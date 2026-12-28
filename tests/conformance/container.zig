@@ -106,3 +106,70 @@ test "malformed page packing and mismatched fences" {
         b[off] ^= 1;
     }
 }
+
+test "reconstruct all minimal chunks and compare every byte" {
+    const h = try w.verifyLayout(t.allocator, golden, .{});
+    const m = try q.schema.Manifest.parse(try chunk(1, 1), h, &.{});
+    var out: [golden.len]u8 = undefined;
+    @memset(&out, 0xaa);
+    var dir: [768]u8 = undefined;
+    var writer = q.writer.Writer{ .output = &out, .directory = &dir, .document = h.document, .revision = h.revision };
+    var buf: [256]u8 = undefined;
+    var enc = q.cbor.Encoder{ .dst = &buf };
+    try enc.head(.map, 14);
+    for (1..15) |k| {
+        try enc.head(.uint, k);
+        switch (k) {
+            1 => try enc.string(.bytes, &h.document),
+            2 => try enc.string(.bytes, &h.revision),
+            3 => try enc.string(.text, "Q"),
+            4, 9, 12 => try enc.head(.array, 0),
+            5, 10, 13, 14 => try enc.string(.text, ""),
+            6 => try enc.string(.text, "und"),
+            7 => try enc.string(.bytes, &m.root),
+            8 => {
+                try enc.head(.map, 8);
+                for (1..9) |i| {
+                    try enc.head(.uint, i);
+                    try enc.head(.uint, i + 1);
+                }
+            },
+            11 => try enc.head(.simple, 22),
+            else => unreachable,
+        }
+    }
+    try writer.append(1, .manifest, .raw, try enc.finish());
+    const zero = [_]u8{0} ** 8;
+    for (1..9) |k| {
+        const descriptors: []const q.index.Descriptor = switch (k) {
+            1 => &.{.{ .chunk = 10, .fence = &m.root }},
+            8 => &.{.{ .chunk = 11, .fence = &zero }},
+            else => &.{},
+        };
+        try writer.append(@intCast(k + 1), .index_root, .raw, try q.index.writeRoot(&buf, @enumFromInt(k), descriptors));
+    }
+    var loc = [_]u8{0} ** 12;
+    w.put(u32, &loc, 12);
+    w.put(u32, loc[8..], 29);
+    try writer.append(10, .index_page, .raw, try q.index.writePage(&buf, .node, &.{.{ .key = &m.root, .value = &loc }}));
+    try writer.append(11, .index_page, .raw, try q.index.writePage(&buf, .reading, &.{.{ .key = &zero, .value = &m.root }}));
+    try writer.append(12, .semantic, .raw, try q.schema.writeRecord(&buf, m.root, .document, "\xa2\x01\x80\x02\x60", &.{}));
+    try t.expectEqualSlices(u8, golden, try writer.finish());
+}
+
+test "compressed bytes are checked before decompression" {
+    var out: [2048]u8 = undefined;
+    var dir: [128]u8 = undefined;
+    const h = try w.Header.parse(golden, golden.len, .{});
+    var writer = q.writer.Writer{ .output = &out, .directory = &dir, .document = h.document, .revision = h.revision };
+    try writer.append(1, .manifest, .raw, try chunk(1, 1));
+    try writer.append(12, .semantic, .zstd, try chunk(12, 4));
+    _ = try w.verifyLayout(t.allocator, try writer.finish(), .{});
+    const e = try w.Entry.parse(dir[64..128]);
+    var buf: [29]u8 = undefined;
+    const stored = out[@intCast(e.offset)..][0..@intCast(e.stored)];
+    try e.decode(stored, &buf);
+    try t.expectEqualSlices(u8, try chunk(12, 4), &buf);
+    stored[0] ^= 1;
+    try t.expectError(error.Integrity, e.decode(stored, &buf));
+}

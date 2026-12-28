@@ -227,3 +227,50 @@ test "numeric order, NFC and escaped paths" {
     try checkPath("a%2Fb/c%25");
     try std.testing.expectError(bad, checkPath("a//b"));
 }
+
+fn begin(dst: []u8, kind: Kind, count: usize) !void {
+    if (dst.len < 8 or count > std.math.maxInt(u32)) return error.ResourceLimit;
+    w.put(u16, dst, @intFromEnum(kind));
+    w.put(u16, dst[2..], 1);
+    w.put(u32, dst[4..], @intCast(count));
+}
+
+pub fn writeRoot(dst: []u8, kind: Kind, descriptors: []const Descriptor) ![]const u8 {
+    try begin(dst, kind, descriptors.len);
+    const limit = @min(dst.len, 16 << 20);
+    var off: usize = 8;
+    var prev: ?Key = null;
+    for (descriptors) |d| {
+        if (d.chunk == 0) return bad;
+        if (limit - off < 8 or d.fence.len > limit - off - 8) return error.ResourceLimit;
+        const key = try Key.parse(kind, d.fence);
+        if (prev) |p| if (p.order(key) != .lt) return bad;
+        prev = key;
+        w.put(u32, dst[off..], d.chunk);
+        w.put(u32, dst[off + 4 ..], @intCast(d.fence.len));
+        off += 8;
+        @memcpy(dst[off..][0..d.fence.len], d.fence);
+        off += d.fence.len;
+    }
+    return dst[0..off];
+}
+
+pub fn writePage(dst: []u8, kind: Kind, pairs: []const Pair) ![]const u8 {
+    if (pairs.len == 0) return bad;
+    try begin(dst, kind, pairs.len);
+    const limit = @min(dst.len, 65536);
+    if (pairs.len > (limit - 8) / 16) return error.ResourceLimit;
+    var off = 8 + 16 * pairs.len;
+    for (pairs, 0..) |pair, i| {
+        const slot = dst[8 + 16 * i ..];
+        inline for (.{ pair.key, pair.value }, 0..) |bytes, j| {
+            if (bytes.len > limit - off) return error.ResourceLimit;
+            w.put(u32, slot[8 * j ..], @intCast(off));
+            w.put(u32, slot[8 * j + 4 ..], @intCast(bytes.len));
+            @memcpy(dst[off..][0..bytes.len], bytes);
+            off += bytes.len;
+        }
+    }
+    _ = try Page.parse(kind, dst[0..off], pairs[0].key);
+    return dst[0..off];
+}
