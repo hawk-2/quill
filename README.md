@@ -7,6 +7,8 @@ bash native/prepare.sh
 export PATH="$PWD/.tools:$PATH"
 bun install --frozen-lockfile
 zig build
+bash native/epub.sh
+zig build epub-test
 zig build proto
 zig build test
 zig build conformance

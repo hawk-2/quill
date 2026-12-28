@@ -53,6 +53,11 @@ pub fn build(b: *std.Build) void {
     suite.addImport("quilldoc", core);
     fixtures.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = suite })).step);
     test_step.dependOn(fixtures);
+    const epub = b.createModule(.{ .root_source_file = b.path("tests/integration/epub.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    epub.addIncludePath(b.path(".tools/epub/include"));
+    epub.addIncludePath(b.path(".tools/epub/include/libxml2"));
+    for ([_][]const u8{ "zip", "xml2", "z" }) |lib| epub.addObjectFile(b.path(b.fmt(".tools/epub/lib/lib{s}.a", .{lib})));
+    b.step("epub-test", "Check static EPUB libraries").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = epub })).step);
     const protoc = b.addSystemCommand(&.{ "protoc", "-I", b.pathFromRoot("proto") });
     const descriptor = protoc.addPrefixedOutputFileArg("--descriptor_set_out=", "quill.pb");
     protoc.addFileArg(b.path("proto/artifact.proto"));

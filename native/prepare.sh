@@ -22,3 +22,8 @@ fetch http.tgz 4e8319093a9e1d36692c6deaf6464c1a8b78f4ec3ff03ac5aca0dc24effbf00e 
 fetch metrics.zig.tgz 932a616ee637232833753fc3bb36c714f87a4732aa5400c1666d68630323e740 https://codeload.github.com/karlseguin/metrics.zig/tar.gz/603954879849c331a26529b88254770089acac8b
 fetch websocket.zig.tgz f2bc8b5930e94978b7c53104afd51445076f16a78e18652af97171de25b34aae https://codeload.github.com/karlseguin/websocket.zig/tar.gz/1b1ea9295cbca2f4d192c2c4a8566f44f2a8a157
 for archive in zstd http metrics.zig websocket.zig; do ./zig fetch "./$archive.tgz"; done
+fetch cmake.tar.gz 5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz
+fetch zlib.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 https://zlib.net/fossils/zlib-1.3.1.tar.gz
+fetch xml.tar.xz 7ce458a0affeb83f0b55f1f4f9e0e55735dbfc1a9de124ee86fb4a66b597203a https://download.gnome.org/sources/libxml2/2.14/libxml2-2.14.6.tar.xz
+fetch zip.tar.xz 8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097b https://libzip.org/download/libzip-1.11.4.tar.xz
+for archive in cmake.tar.gz zlib.tar.gz xml.tar.xz zip.tar.xz; do tar xf "$archive"; done
