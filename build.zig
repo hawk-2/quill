@@ -52,6 +52,10 @@ pub fn build(b: *std.Build) void {
     const integration = b.createModule(.{ .root_source_file = b.path("tests/integration/httpz.zig"), .target = target, .optimize = optimize, .link_libc = true });
     integration.addImport("httpz", httpz);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = integration })).step);
+    const bench = b.createModule(.{ .root_source_file = b.path("tests/conformance/bench.zig"), .target = target, .optimize = optimize });
+    bench.addImport("quilldoc", core);
+    const run_bench = b.addRunArtifact(b.addExecutable(.{ .name = "bench", .root_module = bench }));
+    b.step("bench", "Measure structural validation of minimal fixture").dependOn(&run_bench.step);
     const suite = b.createModule(.{ .root_source_file = b.path("tests/conformance/container.zig"), .target = target, .optimize = optimize });
     suite.addImport("quilldoc", core);
     fixtures.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = suite })).step);
