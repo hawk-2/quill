@@ -1,0 +1,31 @@
+# Quill implementation ledger
+
+## Baseline and dependency order
+
+Audited work at 4f86a69, ten commits including the TECHSPEC replacement. Seven Markdown files only, clean tree, no implementation, CI, manifests or infrastructure. Read TECHSPEC 0.2, QUILLDOC 1.0 draft, PIPELINE and ENGINEERING 0.1. SPEC is historical context. Preserve LICENSE.md as the HCL source. Follow CODING_STYLE §22 and add directories with working content.
+
+1. M0 pin Linux tools and dependency sources, exercise ABI boundaries, lock Bun workspaces, generate Protobuf descriptors, run CI locally. Resolve release licensing separately.
+2. M1 validate wire framing and integrity before codecs, deterministic CBOR before schema, schema and indexes before whole-document verification. Require independent fixtures and negative cases.
+3. M2 after both gates, implement bounded range access, cache, CLI, WASM and shared fixtures.
+4. M3 authorized deterministic ingestion feeds M4 structural and hybrid retrieval. M5 adds membership and persistence before publication. M6 budgeted inference depends on durable jobs. M7 review and collaboration feed M8 Alula interfaces. M9 infrastructure and recovery require separate deployment approval.
+
+The mandate controls milestone order where ENGINEERING §14 sequences persistence earlier. PIPELINE settles TECHSPEC's open model families. QUILLDOC §12 leaves format licensing pending while ENGINEERING specifies HCL. Keep HCL and confirm before release. QUILLDOC §4 omits decoded limits for unknown optional types. Skip opaque optional bytes under caller budgets, never decompress or resolve required references to them. Clarify handling before interoperability freeze. Precise EPUB element paths and PDF geometry lack v1 anchors. Keep those outside v1 pending agreement.
+
+## Compatibility and notices
+
+Linux x86_64 first. No installed Zig, Bun, protoc or pkg-config records for the six integration targets at baseline. Status below is planning unless verified in the log.
+
+|Dependency|Boundary and license review|
+|---|---|
+|Zig 0.15.2|MIT compiler and bundled Clang, std BLAKE3, chosen for httpz zig-0.15 branch. WASM pending|
+|httpz f059d0f|Zig native, metrics and websocket transitive pins. Check concurrency separately|
+|Bun 1.4.5|Matches sibling Alula workspace, build only. Lit 3, @hawk2/alula 1.0.0-rc.1 (sibling MIT), KaTeX and PDF.js package validation pending|
+|protoc 32.1|Native Linux descriptor generation, BSD-3-Clause. Zig bindings selection pending|
+|Zstd 1.5.7|BSD option, scalar C source via Zig, WASM portability pending|
+|PDFium|BSD-style plus third parties, pin GN/Ninja and DEPS tree, disable JS/XFA|
+|libzip / libxml2|BSD-style / MIT, C with bounded decompression and external resolution off|
+|Xapian 1.4.27|Reviewed upstream README and COPYING in xapian-core archive SHA256 bcbc99cfbf16080119c2571fc296794f539bd542ca3926f17c2999600830ab61. GPL-2.0-or-later. GPLv2 §§2,3,6 require compatible whole-work terms, source provision and no further restrictions on distribution. HCL §4 restricts commercial use. Block linked distribution pending compatible grant or approved change even through C ABI|
+|USearch|C interface over C++, check Apache-2.0 and SIMD dependencies, baseline CPU required|
+|SymEngine|Optional C wrapper over C++, check MIT and arithmetic backend terms|
+
+Only format dependencies belong in browser builds. Full transitive notices, vulnerability review, SBOM, contributor and release permissions remain open.
