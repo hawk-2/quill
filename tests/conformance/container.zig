@@ -173,3 +173,66 @@ test "compressed bytes are checked before decompression" {
     stored[0] ^= 1;
     try t.expectError(error.Integrity, e.decode(stored, &buf));
 }
+
+test "validate entire minimal structure under bounded scratch" {
+    var buf: [32768]u8 = undefined;
+    try q.validate.structure(golden, &buf, .{});
+    try t.expectError(error.ResourceLimit, q.validate.structure(golden, buf[0..10], .{}));
+    try t.expectError(error.ResourceLimit, q.validate.structure(golden, &buf, .{ .references = 0 }));
+    var file = golden[0..golden.len].*;
+    file[56] ^= 1;
+    try t.expectError(error.InvalidFormat, q.validate.structure(&file, &buf, .{}));
+}
+
+fn replaceChunk(file: []u8, id: usize) void {
+    const dir = file[file.len - 768 ..];
+    const entry = dir[(id - 1) * 64 ..][0..64];
+    const start: usize = @intCast(w.read(u64, entry[8..]));
+    const len: usize = @intCast(w.read(u64, entry[16..]));
+    @memcpy(entry[32..64], &q.hash(file[start..][0..len]));
+    @memcpy(file[88..120], &q.hash(dir));
+}
+
+test "rehashed node location, reading identity and record envelope mutations" {
+    var scratch: [32768]u8 = undefined;
+    for ([_]usize{ 10, 11, 12 }, [_]usize{ 44, 47, 0 }) |id, offset| {
+        var file = golden[0..golden.len].*;
+        const entry = file[file.len - 768 + (id - 1) * 64 ..];
+        const start: usize = @intCast(w.read(u64, entry[8..]));
+        file[start + offset] ^= 1;
+        replaceChunk(&file, id);
+        _ = try w.verifyLayout(t.allocator, &file, .{});
+        try t.expectError(error.InvalidFormat, q.validate.structure(&file, &scratch, .{}));
+    }
+}
+
+fn fuzzOne(_: void, bytes: []const u8) !void {
+    if (bytes.len > 65536) return;
+    var scratch: [32768]u8 = undefined;
+    q.validate.structure(bytes, &scratch, .{}) catch |err| switch (err) {
+        error.InvalidFormat, error.ResourceLimit, error.Unsupported, error.Integrity, error.UnresolvedReference => {},
+        else => return err,
+    };
+    _ = q.cbor.parse(bytes) catch |err| switch (err) {
+        error.InvalidFormat, error.ResourceLimit => null,
+    };
+    var out: [29]u8 = undefined;
+    q.frame.decode(bytes, &out) catch |err| switch (err) {
+        error.InvalidFormat => {},
+    };
+}
+
+test "fuzz bounded container, CBOR and frame decoders" {
+    try t.fuzz({}, fuzzOne, .{ .corpus = &.{ golden, "\xa2\x01\x80\x02\x60", "\x28\xb5\x2f\xfd" } });
+}
+
+test "chapter with Unicode verse, cross-page segments and structural failures" {
+    var scratch: [32768]u8 = undefined;
+    try q.validate.structure(@embedFile("literary.quilldoc"), &scratch, .{});
+    inline for (.{ "cycle", "duplicate", "utf8", "segment" }) |name| {
+        const file = @embedFile(name ++ ".quilldoc");
+        _ = try w.verifyLayout(t.allocator, file, .{});
+        try t.expectError(error.InvalidFormat, q.validate.structure(file, &scratch, .{}));
+    }
+    try t.expectError(error.UnresolvedReference, q.validate.structure(@embedFile("missing.quilldoc"), &scratch, .{}));
+}

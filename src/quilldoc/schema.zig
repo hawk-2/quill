@@ -36,9 +36,9 @@ pub const NodeType = enum(u16) {
     page_boundary,
 };
 
-const Fields = struct {
+pub const Fields = struct {
     slots: [19]?c.Item = @splat(null),
-    fn parse(item: c.Item, allowed: u32) !Fields {
+    pub fn parse(item: c.Item, allowed: u32) !Fields {
         try item.expect(.map);
         var f = Fields{};
         var it = item.children();
@@ -52,18 +52,18 @@ const Fields = struct {
         }
         return f;
     }
-    fn get(f: *const Fields, i: usize, kind: c.Major) !c.Item {
+    pub fn get(f: *const Fields, i: usize, kind: c.Major) !c.Item {
         const val = f.slots[i] orelse return bad;
         try val.expect(kind);
         return val;
     }
-    fn number(f: *const Fields, i: usize) !u64 {
+    pub fn number(f: *const Fields, i: usize) !u64 {
         return (try f.get(i, .uint)).n;
     }
-    fn text(f: *const Fields, i: usize) ![]const u8 {
+    pub fn text(f: *const Fields, i: usize) ![]const u8 {
         return (try f.get(i, .text)).body;
     }
-    fn id(f: *const Fields, i: usize) !q.Id {
+    pub fn id(f: *const Fields, i: usize) !q.Id {
         const value = try f.get(i, .bytes);
         try checkBytes(value, 16);
         return value.body[0..16].*;

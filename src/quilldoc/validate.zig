@@ -1,0 +1,338 @@
+const std = @import("std");
+const q = @import("root.zig");
+const w = q.wire;
+const c = q.cbor;
+const s = q.schema;
+const ix = q.index;
+const bad = error.InvalidFormat;
+const missing = error.UnresolvedReference;
+const Allocator = std.mem.Allocator;
+
+pub const Limits = struct {
+    layout: w.Limits = .{},
+    nodes: usize = 100000,
+    run_depth: usize = 256,
+    references: usize = 1000000,
+    tree_depth: usize = 4096,
+};
+
+const Node = struct {
+    record: s.Record,
+    chunk: u32,
+    offset: usize,
+    indexed: bool = false,
+    visited: bool = false,
+    boundary: bool = false,
+};
+
+const Chunk = struct {
+    entry: w.Entry,
+    payload: []const u8,
+    owned: bool = false,
+};
+
+const Document = struct {
+    alloc: Allocator,
+    chunks: std.AutoHashMapUnmanaged(u32, Chunk) = .empty,
+    nodes: std.AutoHashMapUnmanaged(q.Id, Node) = .empty,
+    sources: std.AutoHashMapUnmanaged(u32, void) = .empty,
+    assets: std.AutoHashMapUnmanaged(q.Hash, void) = .empty,
+    reading: std.ArrayList(q.Id) = .empty,
+    edges: std.AutoHashMapUnmanaged(Edge, q.Id) = .empty,
+    remaining: usize,
+    asset_budget: u64,
+    const Edge = struct { parent: q.Id, ordinal: u32 };
+
+    fn resolve(self: *Document, id: q.Id) !*Node {
+        if (self.remaining == 0) return error.ResourceLimit;
+        self.remaining -= 1;
+        return self.nodes.getPtr(id) orelse missing;
+    }
+
+    fn chunk(self: *Document, id: u32, kind: u16, exclusive: bool) ![]const u8 {
+        const part = self.chunks.getPtr(id) orelse return missing;
+        if (part.entry.kind != kind) return missing;
+        if (part.entry.codec > 1) return error.Unsupported;
+        if (exclusive and part.owned) return bad;
+        part.owned = true;
+        return part.payload;
+    }
+
+    fn load(self: *Document, file: []const u8, h: w.Header, limits: Limits) !void {
+        const dir = file[@intCast(h.directory_offset)..];
+        const ends = try self.alloc.alloc(u32, limits.run_depth);
+        for (0..dir.len / 64) |i| {
+            const e = try w.Entry.parse(dir[i * 64 ..][0..64]);
+            if (e.kind < 1 or e.kind > 6 or e.codec > 1) continue;
+            const stored = file[@intCast(e.offset)..][0..@intCast(e.stored)];
+            const b = if (e.codec == 0) stored else blk: {
+                const buf = try self.alloc.alloc(u8, @intCast(e.decoded));
+                try e.decode(stored, buf);
+                break :blk buf;
+            };
+            try self.chunks.put(self.alloc, e.id, .{ .entry = e, .payload = b });
+            if (e.kind != 4) continue;
+            var off: usize = 0;
+            while (off < b.len) {
+                if (self.nodes.count() >= limits.nodes) return error.ResourceLimit;
+                if (b.len - off < 4) return bad;
+                const len = w.read(u32, b[off..]);
+                if (len > b.len - off) return bad;
+                const record = try s.Record.parse(b[off..][0..len], ends);
+                const result = try self.nodes.getOrPut(self.alloc, record.id);
+                if (result.found_existing) return bad;
+                result.value_ptr.* = .{ .record = record, .chunk = e.id, .offset = off };
+                off += len;
+            }
+        }
+    }
+
+    fn list(self: *Document, kind: ix.Kind, key: ix.Key, value: []const u8, hasher: *std.crypto.hash.Blake3) !void {
+        const size: usize = switch (kind) {
+            .page, .passage => 24,
+            .provenance => 20,
+            .problem => 16,
+            .asset => 4,
+            else => unreachable,
+        };
+        if (kind == .provenance or kind == .problem) {
+            const scope = try self.resolve(key.first[0..16].*);
+            if (kind == .problem) switch (scope.record.kind) {
+                .document, .section, .exercise_set, .page_boundary => {},
+                else => return bad,
+            };
+        }
+        var entries = std.mem.window(u8, value[4..], size, size);
+        var first = key.number == 0;
+        while (entries.next()) |b| {
+            switch (kind) {
+                .asset => {
+                    const bytes = try self.chunk(w.read(u32, b), 5, false);
+                    if (bytes.len > self.asset_budget) return error.ResourceLimit;
+                    self.asset_budget -= bytes.len;
+                    hasher.update(bytes);
+                },
+                .provenance => if (!self.sources.contains(w.read(u32, b))) return missing,
+                .problem => {
+                    const node = try self.resolve(b[0..16].*);
+                    if (node.record.kind != .problem and node.record.kind != .subproblem) return bad;
+                    const fields = try fieldsOf(node.record);
+                    if (!std.mem.eql(u8, key.second, try fields.text(3))) return bad;
+                },
+                .page, .passage => {
+                    const node = try self.resolve(b[0..16].*);
+                    const start = w.read(u32, b[16..]);
+                    const end = w.read(u32, b[20..]);
+                    const whole = start == 0 and end == 0xffffffff;
+                    if (!whole and (!s.boundary(node.record.text, start) or !s.boundary(node.record.text, end))) return bad;
+                    if (kind == .page) {
+                        if (first and (!whole or node.record.kind != .page_boundary)) return bad;
+                        if (node.record.kind == .page_boundary) {
+                            const fields = try fieldsOf(node.record);
+                            if (!whole or !std.mem.eql(u8, key.first, try fields.text(16)) or !std.mem.eql(u8, key.second, try fields.text(17))) return bad;
+                            node.boundary = true;
+                        }
+                    }
+                },
+                else => unreachable,
+            }
+            first = false;
+        }
+    }
+
+    fn sealAsset(self: *Document, key: ix.Key, hasher: *std.crypto.hash.Blake3) !void {
+        var digest: q.Hash = undefined;
+        hasher.final(&digest);
+        if (!std.mem.eql(u8, key.first, &digest)) return error.Integrity;
+        try self.assets.put(self.alloc, digest, {});
+        hasher.* = std.crypto.hash.Blake3.init(.{});
+    }
+
+    fn index(self: *Document, kind: ix.Kind, id: u32) !void {
+        const b = try self.chunk(id, 2, true);
+        if (b.len < 8) return bad;
+        const count = w.read(u32, b[4..]);
+        if (count > self.chunks.count() or count > (b.len - 8) / 8) return bad;
+        const desc = try self.alloc.alloc(ix.Descriptor, count);
+        const root = try ix.Root.parse(kind, b, desc);
+        var prev: ?ix.Key = null;
+        var hasher = std.crypto.hash.Blake3.init(.{});
+        for (root.descriptors) |d| {
+            const page = try ix.Page.parse(kind, try self.chunk(d.chunk, 3, true), d.fence);
+            for (0..page.count) |i| {
+                const pair = page.at(i).?;
+                const key = try ix.Key.parse(kind, pair.key);
+                const v = pair.value;
+                if (prev) |p| if (p.order(key) != .lt) return bad;
+                switch (kind) {
+                    .node => {
+                        const node = try self.resolve(key.first[0..16].*);
+                        if (node.indexed or node.chunk != w.read(u32, v) or node.offset != w.read(u32, v[4..]) or node.record.payload.len + 24 != w.read(u32, v[8..])) return bad;
+                        node.indexed = true;
+                    },
+                    .reading => {
+                        if (key.number != self.reading.items.len or key.number >= self.nodes.count()) return bad;
+                        try self.reading.append(self.alloc, v[0..16].*);
+                    },
+                    .structure => {
+                        if (self.edges.count() >= self.nodes.count()) return bad;
+                        try self.edges.put(self.alloc, .{ .parent = key.first[0..16].*, .ordinal = @intCast(key.number) }, v[0..16].*);
+                    },
+                    else => {
+                        const same = if (prev) |p| std.mem.eql(u8, p.first, key.first) and std.mem.eql(u8, p.second, key.second) else false;
+                        if (key.number != (if (same) prev.?.number + 1 else 0)) return bad;
+                        if (kind == .asset and !same and prev != null) try self.sealAsset(prev.?, &hasher);
+                        try self.list(kind, key, v, &hasher);
+                    },
+                }
+                prev = key;
+            }
+        }
+        if (kind == .asset and prev != null) try self.sealAsset(prev.?, &hasher);
+    }
+
+    fn fieldsOf(r: s.Record) !s.Fields {
+        return s.Fields.parse(try c.parse(r.payload), 0x7fffe);
+    }
+
+    fn references(self: *Document, r: s.Record) !void {
+        const f = try fieldsOf(r);
+        if (f.slots[5]) |refs| {
+            var it = refs.children();
+            while (it.rest.len > 0) _ = try self.resolve((try it.next()).body[0..16].*);
+        }
+        if (f.slots[6]) |refs| {
+            var it = refs.children();
+            while (it.rest.len > 0) if (!self.assets.contains((try it.next()).body[0..32].*)) return missing;
+        }
+        if (f.slots[7]) |runs| {
+            var it = runs.children();
+            while (it.rest.len > 0) {
+                const run = try s.Fields.parse(try it.next(), 0x1e);
+                if (try run.number(3) == 6) _ = try self.resolve(try run.id(4));
+            }
+        }
+        switch (r.kind) {
+            .problem => {
+                var it = f.slots[16].?.children();
+                while (it.rest.len > 0) if ((try self.resolve((try it.next()).body[0..16].*)).record.kind != .shared_instructions) return missing;
+            },
+            .cross_reference => _ = try self.resolve(try f.id(16)),
+            .figure, .diagram, .image => if (!self.assets.contains(f.slots[16].?.body[0..32].*)) return missing,
+            else => {},
+        }
+    }
+
+    fn table(self: *Document, r: s.Record) !void {
+        const f = try fieldsOf(r);
+        const cols = try f.number(16);
+        const height = r.children.n;
+        if (cols > self.remaining or (cols != 0 and height > self.remaining / cols)) return error.ResourceLimit;
+        self.remaining -= @intCast(cols * height);
+        // Each column holds the first row not occupied by a preceding cell.
+        const until = try self.alloc.alloc(u32, @intCast(cols));
+        defer self.alloc.free(until);
+        @memset(until, 0);
+        var rows = r.children.children();
+        for (0..@as(usize, @intCast(height))) |y| {
+            const row = (try self.resolve((try rows.next()).body[0..16].*)).record;
+            if (row.kind != .table_row) return bad;
+            var cells = row.children.children();
+            var x: usize = 0;
+            while (cells.rest.len != 0) {
+                const cell = (try self.resolve((try cells.next()).body[0..16].*)).record;
+                if (cell.kind != .table_cell) return bad;
+                const spans = try fieldsOf(cell);
+                const width = try spans.number(16);
+                const span = try spans.number(17);
+                while (x < cols and until[x] > y) x += 1;
+                if (width > cols - x or span > height - y) return bad;
+                const end = x + @as(usize, @intCast(width));
+                for (until[x..end]) |*col| {
+                    if (col.* > y) return bad;
+                    col.* = @intCast(y + span);
+                }
+                x = end;
+            }
+            for (until[x..]) |end| if (end <= y) return bad;
+        }
+    }
+
+    fn tree(self: *Document, root: q.Id, depth: usize) !void {
+        if (self.reading.items.len != self.nodes.count() or self.nodes.count() == 0 or self.edges.count() != self.nodes.count() - 1) return bad;
+        const Frame = struct { node: *Node, children: c.Cursor, ordinal: u32 = 0 };
+        const stack = try self.alloc.alloc(Frame, @min(self.nodes.count(), depth));
+        var n: usize = 0;
+        var next = root;
+        for (self.reading.items) |id| {
+            if (!std.mem.eql(u8, &next, &id)) return bad;
+            const node = try self.resolve(id);
+            if (!node.indexed or node.visited) return bad;
+            if (n == 0 and node.record.kind != .document) return bad;
+            if (node.record.kind == .page_boundary and !node.boundary) return bad;
+            try self.references(node.record);
+            if (node.record.kind == .table) try self.table(node.record);
+            node.visited = true;
+            if (n == stack.len) return error.ResourceLimit;
+            stack[n] = .{ .node = node, .children = node.record.children.children() };
+            n += 1;
+            while (n > 0 and stack[n - 1].children.rest.len == 0) n -= 1;
+            if (n == 0) break;
+            const frame = &stack[n - 1];
+            next = (try frame.children.next()).body[0..16].*;
+            const edge = self.edges.get(.{ .parent = frame.node.record.id, .ordinal = frame.ordinal }) orelse return missing;
+            if (!std.mem.eql(u8, &edge, &next)) return bad;
+            frame.ordinal += 1;
+        }
+        if (n != 0) return bad;
+        var nodes = self.nodes.valueIterator();
+        while (nodes.next()) |node| if (!node.visited) return bad;
+    }
+
+    fn revisions(self: *Document, m: s.Manifest) !void {
+        var old: std.AutoHashMapUnmanaged(q.Id, void) = .empty;
+        var maps = m.maps.children();
+        while (maps.rest.len > 0) {
+            const id: u32 = @intCast((try maps.next()).n);
+            const array = try c.parse(try self.chunk(id, 6, true));
+            try array.expect(.array);
+            var it = array.children();
+            while (it.rest.len > 0) {
+                const revision = try s.Revision.parse(try it.next());
+                if ((try old.getOrPut(self.alloc, revision.old)).found_existing) return bad;
+                var ids = revision.replacements.children();
+                while (ids.rest.len > 0) _ = try self.resolve((try ids.next()).body[0..16].*);
+            }
+        }
+    }
+};
+
+/// Full-buffer structural pass. All temporary Zig allocations are scoped to scratch.
+pub fn structure(file: []const u8, scratch: []u8, limits: Limits) !void {
+    var fixed = std.heap.FixedBufferAllocator.init(scratch);
+    check(fixed.allocator(), file, limits) catch |err| switch (err) {
+        error.OutOfMemory => return error.ResourceLimit,
+        else => return err,
+    };
+}
+
+fn check(alloc: Allocator, file: []const u8, limits: Limits) !void {
+    const h = try w.verifyLayout(alloc, file, limits.layout);
+    var doc = Document{ .alloc = alloc, .remaining = limits.references, .asset_budget = limits.layout.decoded_bytes };
+    try doc.load(file, h, limits);
+    const raw = try doc.chunk(1, 1, true);
+    const item = try c.parse(raw);
+    const f = try s.Fields.parse(item, 0x7ffe);
+    const sources = try f.get(9, .array);
+    const ids = try alloc.alloc(u32, @intCast(sources.n));
+    const m = try s.Manifest.parse(raw, h, ids);
+    for (ids) |id| try doc.sources.put(alloc, id, {});
+    for (m.indexes, 1..) |id, k| try doc.index(@enumFromInt(k), id);
+    try doc.tree(m.root, limits.tree_depth);
+    try doc.revisions(m);
+    var parts = doc.chunks.valueIterator();
+    while (parts.next()) |part| switch (part.entry.kind) {
+        1, 2, 3, 6 => if (!part.owned) return bad,
+        else => {},
+    };
+}
