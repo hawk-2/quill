@@ -9,6 +9,8 @@ bun install --frozen-lockfile
 zig build
 bash native/epub.sh
 zig build epub-test
+bash native/usearch.sh
+zig build usearch-test
 zig build proto
 zig build test
 zig build conformance

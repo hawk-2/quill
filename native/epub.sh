@@ -2,9 +2,6 @@
 set -euo pipefail
 cd .tools
 export PATH="$PWD/cmake-3.31.6-linux-x86_64/bin:$PWD:$PATH"
-echo '#!/bin/sh
-exec zig cc "$@"' > zig-cc
-chmod +x zig-cc
 export CC="$PWD/zig-cc"
 prefix="$PWD/epub"
 compile() {

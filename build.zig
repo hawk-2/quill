@@ -60,6 +60,10 @@ pub fn build(b: *std.Build) void {
     suite.addImport("quilldoc", core);
     fixtures.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = suite })).step);
     test_step.dependOn(fixtures);
+    const vector = b.createModule(.{ .root_source_file = b.path("tests/integration/usearch.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    vector.addIncludePath(b.path(".tools/USearch-2.21.0/c"));
+    vector.addObjectFile(b.path(".tools/usearch-build/libusearch_static_c.a"));
+    b.step("usearch-test", "Check static USearch C API").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = vector })).step);
     const epub = b.createModule(.{ .root_source_file = b.path("tests/integration/epub.zig"), .target = target, .optimize = optimize, .link_libc = true });
     epub.addIncludePath(b.path(".tools/epub/include"));
     epub.addIncludePath(b.path(".tools/epub/include/libxml2"));

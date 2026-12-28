@@ -29,3 +29,8 @@ fetch zip.tar.xz 8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097
 for archive in cmake.tar.gz zlib.tar.gz xml.tar.xz zip.tar.xz; do tar xf "$archive"; done
 fetch utf8proc.tgz 6f4f1b639daa6dca9f80bc5db1233e9cbaa31a67790887106160b33ef743f136 https://codeload.github.com/JuliaStrings/utf8proc/tar.gz/refs/tags/v2.10.0
 ./zig fetch ./utf8proc.tgz
+fetch usearch.tgz 07111141af55649c244c75fab33f0febf6fe6cc4d04a409e006d3d417878fff0 https://codeload.github.com/unum-cloud/usearch/tar.gz/refs/tags/v2.21.0
+tar xf usearch.tgz
+printf '%s\n' '#!/bin/sh' 'exec zig cc "$@"' > zig-cc
+printf '%s\n' '#!/bin/sh' 'exec zig c++ "$@"' > zig-cxx
+chmod +x zig-cc zig-cxx
