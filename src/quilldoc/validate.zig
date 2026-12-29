@@ -12,6 +12,7 @@ pub const Limits = struct {
     layout: w.Limits = .{},
     nodes: usize = 100000,
     run_depth: usize = 256,
+    /// Shared work budget for lookups, prior IDs and table grid positions.
     references: usize = 1000000,
     tree_depth: usize = 4096,
     semantic_scan_bytes: u64 = 1 << 30,
@@ -49,13 +50,18 @@ const Document = struct {
     scan_budget: u64,
     const Edge = struct { parent: q.Id, ordinal: u32 };
 
-    fn resolve(self: *Document, id: q.Id) !*Node {
+    fn chargeReference(self: *Document) !void {
         if (self.remaining == 0) return error.ResourceLimit;
         self.remaining -= 1;
+    }
+
+    fn resolve(self: *Document, id: q.Id) !*Node {
+        try self.chargeReference();
         return self.nodes.getPtr(id) orelse missing;
     }
 
     fn chunk(self: *Document, id: u32, kind: u16, exclusive: bool) ![]const u8 {
+        try self.chargeReference();
         const part = self.chunks.getPtr(id) orelse return missing;
         if (part.entry.kind != kind) return missing;
         if (part.entry.codec > 1) return error.Unsupported;
@@ -116,7 +122,10 @@ const Document = struct {
                     self.asset_budget -= bytes.len;
                     hasher.update(bytes);
                 },
-                .provenance => if (!self.sources.contains(w.read(u32, b))) return missing,
+                .provenance => {
+                    try self.chargeReference();
+                    if (!self.sources.contains(w.read(u32, b))) return missing;
+                },
                 .problem => {
                     const node = try self.resolve(b[0..16].*);
                     if (node.record.kind != .problem and node.record.kind != .subproblem) return bad;
@@ -201,6 +210,11 @@ const Document = struct {
         return s.Fields.parse(try c.parse(r.payload), 0x7fffe);
     }
 
+    fn requireAsset(self: *Document, digest: q.Hash) !void {
+        try self.chargeReference();
+        if (!self.assets.contains(digest)) return missing;
+    }
+
     fn references(self: *Document, r: s.Record) !void {
         const f = try self.fieldsOf(r);
         if (f.slots[5]) |refs| {
@@ -209,7 +223,7 @@ const Document = struct {
         }
         if (f.slots[6]) |refs| {
             var it = refs.children();
-            while (it.rest.len > 0) if (!self.assets.contains((try it.next()).body[0..32].*)) return missing;
+            while (it.rest.len > 0) try self.requireAsset((try it.next()).body[0..32].*);
         }
         if (f.slots[7]) |runs| {
             var it = runs.children();
@@ -224,7 +238,7 @@ const Document = struct {
                 while (it.rest.len > 0) if ((try self.resolve((try it.next()).body[0..16].*)).record.kind != .shared_instructions) return missing;
             },
             .cross_reference => _ = try self.resolve(try f.id(16)),
-            .figure, .diagram, .image => if (!self.assets.contains(f.slots[16].?.body[0..32].*)) return missing,
+            .figure, .diagram, .image => try self.requireAsset(f.slots[16].?.body[0..32].*),
             else => {},
         }
     }
@@ -287,6 +301,7 @@ const Document = struct {
             if (n == 0) break;
             const frame = &stack[n - 1];
             next = (try frame.children.next()).body[0..16].*;
+            try self.chargeReference();
             const edge = self.edges.get(.{ .parent = frame.node.record.id, .ordinal = frame.ordinal }) orelse return missing;
             if (!std.mem.eql(u8, &edge, &next)) return bad;
             frame.ordinal += 1;
@@ -306,6 +321,7 @@ const Document = struct {
             var it = array.children();
             while (it.rest.len > 0) {
                 const revision = try s.Revision.parse(try it.next());
+                try self.chargeReference();
                 if (previous) |prior| if (!prior.nodes.contains(revision.old)) return missing;
                 if ((try old.getOrPut(self.alloc, revision.old)).found_existing) return bad;
                 var ids = revision.replacements.children();

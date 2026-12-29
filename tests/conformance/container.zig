@@ -525,3 +525,12 @@ test "v1 semantic registry uses the assigned type numbers and required fields" {
     w.put(u16, record[6..], 2);
     try t.expectError(error.Unsupported, s.Record.parse(bytes, &.{}));
 }
+
+test "full validation charges chunk and node lookups to one finite budget" {
+    var scratch: [32768]u8 = undefined;
+    // Manifest, eight roots, two pages, manifest root ID, node index and tree.
+    try q.validate.structure(golden, &scratch, .{ .references = 14 });
+    try t.expectError(error.ResourceLimit, q.validate.structure(golden, &scratch, .{ .references = 13 }));
+    try t.expectError(error.ResourceLimit, q.validate.structure(golden, &scratch, .{ .nodes = 0 }));
+    try t.expectError(error.ResourceLimit, q.validate.structure(golden, &scratch, .{ .tree_depth = 0 }));
+}
