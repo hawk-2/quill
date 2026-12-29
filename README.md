@@ -20,3 +20,15 @@ bun run test
 ```
 
 Preparation verifies SHA-256 before extraction and seeds Zig's content-addressed package cache. Build only with the pinned tools. To recover a stale local build, remove the generated .tools, .zig-cache and zig-out directories and repeat preparation. Keep the PATH export for each new shell. Run bun run format before committing. See IMPLEMENTATION.md for coverage and licensing gates.
+
+For local ABI checks after the preceding preparation and EPUB build, run the following. Xapian and SymEngine tests produce local linked binaries. Do not distribute those artifacts until the licensing gates in IMPLEMENTATION.md are resolved.
+
+```sh
+zig build pdfium-headers
+bash native/xapian.sh
+zig build xapian-test
+bash native/symengine.sh
+zig build symengine-test
+```
+
+The PDFium probe is compile-only. The Xapian probe uses local memory and exercises exception handling. SymEngine uses a static GMP build. Both source builds use GNU Make and require Linux build utilities including ar, ranlib, sed, awk and grep.

@@ -60,6 +60,21 @@ pub fn build(b: *std.Build) void {
     suite.addImport("quilldoc", core);
     fixtures.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = suite })).step);
     test_step.dependOn(fixtures);
+    const lexical = b.createModule(.{ .root_source_file = b.path("tests/integration/xapian.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    lexical.addIncludePath(b.path(".tools/xapian-build/include"));
+    lexical.addIncludePath(b.path(".tools/xapian-core-1.4.27/include"));
+    lexical.addCSourceFile(.{ .file = b.path("tests/integration/xapian.cpp"), .flags = &.{"-std=c++17"} });
+    lexical.addObjectFile(b.path(".tools/xapian-build/.libs/libxapian.a"));
+    lexical.addObjectFile(b.path(".tools/epub/lib/libz.a"));
+    b.step("xapian-test", "Local Xapian ABI test only").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = lexical })).step);
+
+    const symbolic = b.createModule(.{ .root_source_file = b.path("tests/integration/symengine.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    symbolic.addIncludePath(b.path(".tools/symengine-0.14.0"));
+    symbolic.addIncludePath(b.path(".tools/symengine-build"));
+    symbolic.addIncludePath(b.path(".tools/math/include"));
+    symbolic.addObjectFile(b.path(".tools/symengine-build/symengine/libsymengine.a"));
+    symbolic.addObjectFile(b.path(".tools/math/lib/libgmp.a"));
+    b.step("symengine-test", "Local SymEngine C API test").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = symbolic })).step);
     const pdf = b.createModule(.{ .root_source_file = b.path("tests/integration/pdfium.zig"), .target = target, .optimize = optimize, .link_libc = true });
     pdf.addIncludePath(b.path(".tools/pdfium/public"));
     const probe = b.addObject(.{ .name = "pdfium-probe", .root_module = pdf });

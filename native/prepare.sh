@@ -37,3 +37,9 @@ chmod +x zig-cc zig-cxx
 fetch pdfium.tar.gz 6c10a86947288aa25c296ffc63ec89898f875e1469a57ddd25dd15782196239d https://pdfium.googlesource.com/pdfium/+archive/eb6d9f29be15dc121c89314b6b408a8e0ff760ab.tar.gz
 mkdir -p pdfium
 tar xf pdfium.tar.gz -C pdfium
+fetch x.tar.xz bcbc99cfbf16080119c2571fc296794f539bd542ca3926f17c2999600830ab61 https://oligarchy.co.uk/xapian/1.4.27/xapian-core-1.4.27.tar.xz
+tar xf x.tar.xz
+fetch symengine.tgz 11c5f64e9eec998152437f288b8429ec001168277d55f3f5f1df78e3cf129707 https://codeload.github.com/symengine/symengine/tar.gz/refs/tags/v0.14.0
+fetch m4.tar.xz 63aede5c6d33b6d9b13511cd0be2cac046f2e70fd0a07aa9573a04a82783af96 https://ftp.gnu.org/gnu/m4/m4-1.4.19.tar.xz
+fetch gmp.tar.xz a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898 https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz
+for archive in symengine.tgz m4.tar.xz gmp.tar.xz; do tar xf "$archive"; done

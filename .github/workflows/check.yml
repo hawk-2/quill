@@ -8,7 +8,7 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -27,3 +27,7 @@ jobs:
       - run: zig build test --summary all
       - run: bun run build
       - run: bun run test
+      - run: bash native/xapian.sh
+      - run: zig build xapian-test --summary all
+      - run: bash native/symengine.sh
+      - run: zig build symengine-test --summary all
