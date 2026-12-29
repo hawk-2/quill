@@ -121,30 +121,7 @@ test "reconstruct all minimal chunks and compare every byte" {
     var dir: [768]u8 = undefined;
     var writer = q.writer.Writer{ .allocator = t.allocator, .output = &out, .directory = &dir, .document = h.document, .revision = h.revision };
     var buf: [256]u8 = undefined;
-    var enc = q.cbor.Encoder{ .dst = &buf };
-    try enc.head(.map, 14);
-    for (1..15) |k| {
-        try enc.head(.uint, k);
-        switch (k) {
-            1 => try enc.string(.bytes, &h.document),
-            2 => try enc.string(.bytes, &h.revision),
-            3 => try enc.string(.text, "Q"),
-            4, 9, 12 => try enc.head(.array, 0),
-            5, 10, 13, 14 => try enc.string(.text, ""),
-            6 => try enc.string(.text, "und"),
-            7 => try enc.string(.bytes, &m.root),
-            8 => {
-                try enc.head(.map, 8);
-                for (1..9) |i| {
-                    try enc.head(.uint, i);
-                    try enc.head(.uint, i + 1);
-                }
-            },
-            11 => try enc.head(.simple, 22),
-            else => unreachable,
-        }
-    }
-    try writer.append(1, .manifest, .raw, try enc.finish());
+    try q.writer.manifest(&writer, .{ .root = m.root, .title = "Q", .authors = &.{}, .edition = "", .language = "und", .rights = "", .indexes = .{ 2, 3, 4, 5, 6, 7, 8, 9 }, .sources = &.{} });
     const zero = [_]u8{0} ** 8;
     for (1..9) |k| {
         const descriptors: []const q.index.Descriptor = switch (k) {
@@ -160,7 +137,8 @@ test "reconstruct all minimal chunks and compare every byte" {
     try writer.append(10, .index_page, .raw, try q.index.writePage(&buf, .node, &.{.{ .key = &m.root, .value = &loc }}));
     try writer.append(11, .index_page, .raw, try q.index.writePage(&buf, .reading, &.{.{ .key = &zero, .value = &m.root }}));
     try writer.append(12, .semantic, .raw, try q.schema.writeRecord(&buf, m.root, .document, "\xa2\x01\x80\x02\x60", &.{}));
-    try t.expectEqualSlices(u8, golden, try writer.finish());
+    var scratch: [32768]u8 = undefined;
+    try t.expectEqualSlices(u8, golden, try writer.finish(&scratch, .{}));
 }
 
 test "compressed bytes are checked before decompression" {
@@ -170,7 +148,7 @@ test "compressed bytes are checked before decompression" {
     var writer = q.writer.Writer{ .allocator = t.allocator, .output = &out, .directory = &dir, .document = h.document, .revision = h.revision };
     try writer.append(1, .manifest, .raw, try chunk(1, 1));
     try writer.append(12, .semantic, .zstd, try chunk(12, 4));
-    _ = try w.verifyLayout(t.allocator, try writer.finish(), .{});
+    _ = try w.verifyLayout(t.allocator, try writer.finishLayout(), .{});
     const e = try w.Entry.parse(dir[64..128]);
     var buf: [29]u8 = undefined;
     const stored = out[@intCast(e.offset)..][0..@intCast(e.stored)];
@@ -294,4 +272,41 @@ test "later minor header extension is skipped only with supported requirements" 
     file[16] = 0;
     w.put(u32, file[12..], 137);
     try t.expectError(error.InvalidFormat, q.validate.structure(&file, &scratch, .{}));
+}
+
+test "typed revision writer matches independent correction bytes" {
+    const next = @embedFile("textbook.quilldoc");
+    const entry = try w.Entry.parse(next[next.len - 64 ..][0..64]);
+    var buf: [256]u8 = undefined;
+    var ids: [5]q.Id = undefined;
+    for (&ids, [_]u8{ 17, 7, 8, 18, 21 }) |*id, n| {
+        id.* = next[56..72].*;
+        id[15] = n;
+    }
+    var merged = ids[3];
+    merged[15] = 19;
+    var deleted = ids[3];
+    deleted[15] = 20;
+    const encoded = try q.writer.revisionMap(&buf, &.{
+        .{ .old = ids[0], .replacements = ids[1..3], .kind = .split },
+        .{ .old = ids[3], .replacements = ids[4..], .kind = .merged },
+        .{ .old = merged, .replacements = ids[4..], .kind = .merged },
+        .{ .old = deleted, .replacements = &.{}, .kind = .deleted },
+    });
+    try t.expectEqualSlices(u8, next[@intCast(entry.offset)..][0..@intCast(entry.decoded)], encoded);
+    try t.expectError(error.InvalidFormat, q.writer.revisionMap(&buf, &.{.{ .old = ids[0], .replacements = ids[1..3], .kind = .deleted }}));
+}
+
+test "finalization checks graph and source identity before returning a document" {
+    var out: [1024]u8 = undefined;
+    var dir: [64]u8 = undefined;
+    var scratch: [16384]u8 = undefined;
+    const h = try w.Header.parse(golden, golden.len, .{});
+    var writer = q.writer.Writer{ .allocator = t.allocator, .output = &out, .directory = &dir, .document = h.document, .revision = h.revision };
+    const source = q.schema.Source{ .id = 1, .digest = q.hash("source"), .label = "sample", .media_type = "text/plain", .uri = "urn:example" };
+    var m = q.writer.Metadata{ .title = "T", .language = "en", .edition = "1", .authors = &.{"A"}, .rights = "Synthetic", .root = h.document, .sources = &.{ source, source }, .indexes = .{ 2, 3, 4, 5, 6, 7, 8, 9 } };
+    try t.expectError(error.InvalidFormat, q.writer.manifest(&writer, m));
+    m.sources = &.{source};
+    try q.writer.manifest(&writer, m);
+    try t.expectError(error.UnresolvedReference, writer.finish(&scratch, .{}));
 }

@@ -184,7 +184,8 @@ pub fn writeRecord(dst: []u8, id: q.Id, kind: NodeType, payload: []const u8, run
 pub const Revision = struct {
     old: q.Id,
     replacements: c.Item,
-    kind: enum(u8) { replaced = 1, split, merged, deleted },
+    kind: Kind,
+    pub const Kind = enum(u8) { replaced = 1, split, merged, deleted };
 
     pub fn parse(item: c.Item) !Revision {
         const f = try Fields.parse(item, 0xe);
@@ -256,9 +257,13 @@ pub const Manifest = struct {
 
     /// Views borrow the manifest. Scratch holds one u32 per source during validation.
     pub fn parse(b: []const u8, h: w.Header, scratch: []u32) !Manifest {
+        return parseFor(b, h.document, h.revision, scratch);
+    }
+
+    pub fn parseFor(b: []const u8, document: q.Id, revision: q.Id, scratch: []u32) !Manifest {
         if (b.len > 16 << 20) return bad;
         const f = try Fields.parse(try c.parse(b), 0x7ffe);
-        if (!std.mem.eql(u8, &try f.id(1), &h.document) or !std.mem.eql(u8, &try f.id(2), &h.revision)) return bad;
+        if (!std.mem.eql(u8, &try f.id(1), &document) or !std.mem.eql(u8, &try f.id(2), &revision)) return bad;
         const authors = try f.get(4, .array);
         var it = authors.children();
         while (it.rest.len > 0) try (try it.next()).expect(.text);
