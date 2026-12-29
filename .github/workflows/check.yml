@@ -1,8 +1,17 @@
 name: checks
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore:
+      - "GOAL.md"
+      - "IMPLEMENTATION.md"
+      - "README.md"
+      - "docs/**"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
