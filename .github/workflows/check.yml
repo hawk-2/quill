@@ -23,6 +23,7 @@ jobs:
       - run: zig build epub-test --summary all
       - run: bash native/usearch.sh
       - run: zig build usearch-test --summary all
+      - run: zig build pdfium-headers --summary all
       - run: zig build test --summary all
       - run: bun run build
       - run: bun run test

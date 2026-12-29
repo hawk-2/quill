@@ -34,3 +34,6 @@ tar xf usearch.tgz
 printf '%s\n' '#!/bin/sh' 'exec zig cc "$@"' > zig-cc
 printf '%s\n' '#!/bin/sh' 'exec zig c++ "$@"' > zig-cxx
 chmod +x zig-cc zig-cxx
+fetch pdfium.tar.gz 6c10a86947288aa25c296ffc63ec89898f875e1469a57ddd25dd15782196239d https://pdfium.googlesource.com/pdfium/+archive/eb6d9f29be15dc121c89314b6b408a8e0ff760ab.tar.gz
+mkdir -p pdfium
+tar xf pdfium.tar.gz -C pdfium

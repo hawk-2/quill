@@ -60,6 +60,10 @@ pub fn build(b: *std.Build) void {
     suite.addImport("quilldoc", core);
     fixtures.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = suite })).step);
     test_step.dependOn(fixtures);
+    const pdf = b.createModule(.{ .root_source_file = b.path("tests/integration/pdfium.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    pdf.addIncludePath(b.path(".tools/pdfium/public"));
+    const probe = b.addObject(.{ .name = "pdfium-probe", .root_module = pdf });
+    b.step("pdfium-headers", "Compile PDFium API probe without linking").dependOn(&probe.step);
     const vector = b.createModule(.{ .root_source_file = b.path("tests/integration/usearch.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
     vector.addIncludePath(b.path(".tools/USearch-2.21.0/c"));
     vector.addObjectFile(b.path(".tools/usearch-build/libusearch_static_c.a"));
