@@ -79,6 +79,14 @@ pub fn build(b: *std.Build) void {
     pdf.addIncludePath(b.path(".tools/pdfium/public"));
     const probe = b.addObject(.{ .name = "pdfium-probe", .root_module = pdf });
     b.step("pdfium-headers", "Compile PDFium API probe without linking").dependOn(&probe.step);
+    const pdf_test = b.createModule(.{ .root_source_file = b.path("tests/integration/pdfium.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    pdf_test.addIncludePath(b.path(".tools/pdfium/public"));
+    pdf_test.addObjectFile(b.path(".tools/pdfium/out/Release/obj/libpdfium.a"));
+    // GN's Linux target uses libstdc++. Zig's link_libcpp selects libc++.
+    pdf_test.addObjectFile(b.path(".tools/pdfium/out/Release/libstdc++.so"));
+    // Keep this C++ boundary on LLVM and LLD. The default Debug backend
+    // faults in FPDF_LoadMemDocument64 with this archive.
+    b.step("pdfium-test", "Render and extract text using the static PDFium library").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = pdf_test, .use_llvm = true, .use_lld = true })).step);
     const vector = b.createModule(.{ .root_source_file = b.path("tests/integration/usearch.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
     vector.addIncludePath(b.path(".tools/USearch-2.21.0/c"));
     vector.addObjectFile(b.path(".tools/usearch-build/libusearch_static_c.a"));

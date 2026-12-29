@@ -1,5 +1,9 @@
 # Quill implementation ledger
 
+## Current checkpoint
+
+M0 and M1 remain in progress. Linux x86_64 local probes now link PDFium, libzip, libxml2, Xapian, USearch and SymEngine. Verify hosted cold builds, pin the host build environment and complete native dependency review. M1 has native reader and writer coverage. Next audit remaining registry and resource boundary cases against QUILLDOC §§4–10 before starting M2. Release licensing and cross-target testing remain open. The chronological entries below record earlier checkpoints.
+
 ## Baseline and dependency order
 
 Audited work at 4f86a69, ten commits including the TECHSPEC replacement. Seven Markdown files only, clean tree, no implementation, CI, manifests or infrastructure. Read TECHSPEC 0.2, QUILLDOC 1.0 draft, PIPELINE and ENGINEERING 0.1. SPEC is historical context. Preserve LICENSE.md as the HCL source. Follow CODING_STYLE §22 and add directories with working content.
@@ -83,3 +87,7 @@ M1 structural validation. Enforced QUILLDOC §§6–7 problem scope against the 
 M1 lookup vectors. Pinned BLAKE3 values for the literary and textbook fixtures. Checked manifest-to-page lookup through native binary search, exact Unicode byte offsets across segments, both repeated page boundaries, cross-page problem spans and a missing problem in the other scope. All 34 Debug tests passed. These tests use embedded raw fixture bytes and do not establish range or WASM behavior.
 
 M0 httpz shutdown correction. Hosted run 52463757090 aborted in worker shutdown despite the displayed test count. Local repetitions exposed a second race in accept and a leaked connection. Apply native/httpz-shutdown.patch to the SHA-256 pinned archive during preparation, leaving Zig's shared cache untouched. Join nonblocking workers before closing the listener, join pool threads before freeing the pool, preserve newly queued handovers when consuming a detached batch, and skip closing already released descriptors. The two unchanged Debug lifecycle tests passed in 300 consecutive processes after the patch. Full Debug suite passed 34/34. Reassess the patch on every upstream update. WebSocket shutdown is untested.
+
+M0 PDFium link checkpoint. Built the complete static archive in 1,154 Ninja steps. The first linked Debug test faulted in FPDF_LoadMemDocument64. Selecting Zig LLVM and LLD for this test with GNU libstdc++ passed the synthetic one-page render, text length, first glyph identity and geometry, and truncated input checks. The exact backend failure remains undiagnosed. Regenerating the GN graph required no further Ninja work. Added a separate cold build job. Host libraries remain a reproducibility dependency.
+
+Local regression after reapplying the httpz patch from the pinned archive passed 40/40 Debug tests across test, proto, epub-test, usearch-test, xapian-test, symengine-test, pdfium-headers and pdfium-test, and 34/34 ReleaseSafe tests for the test step. Bun lint, build, fixture checks and Protobuf integration passed. No ingestion, publication or cloud compatibility claims follow from these probes.

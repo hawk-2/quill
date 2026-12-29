@@ -33,3 +33,17 @@ jobs:
       - run: zig build xapian-test --summary all
       - run: bash native/symengine.sh
       - run: zig build symengine-test --summary all
+  pdfium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          bash native/prepare.sh
+          echo "$PWD/.tools" >> "$GITHUB_PATH"
+      - run: bash native/pdfium-prepare.sh
+      - run: bash native/notices.sh --pdfium
+      - run: bash native/pdfium.sh
+      - run: zig build pdfium-test --summary all

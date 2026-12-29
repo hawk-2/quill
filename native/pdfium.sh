@@ -14,3 +14,6 @@ if grep -E 'rustc|cargo |\.rs( |$)' out/Release/commands.txt; then
     exit 1
 fi
 ../ninja -C out/Release -j2 pdfium
+runtime=$(g++ -print-file-name=libstdc++.so)
+test -f "$runtime"
+ln -sf "$(realpath "$runtime")" out/Release/libstdc++.so
