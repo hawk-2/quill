@@ -17,6 +17,8 @@ jobs:
           bash native/prepare.sh
           echo "$PWD/.tools" >> "$GITHUB_PATH"
       - run: bun install --frozen-lockfile
+      - run: bun audit
+      - run: bash native/notices.sh
       - run: bun run lint
       - run: zig build
       - run: bash native/epub.sh

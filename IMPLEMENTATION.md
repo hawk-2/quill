@@ -20,7 +20,7 @@ Linux x86_64 first. No installed Zig, Bun, protoc or pkg-config records for the 
 |Zig 0.15.2|MIT compiler and bundled Clang, std BLAKE3, chosen for httpz zig-0.15 branch. WASM pending|
 |httpz f059d0f|Zig native, metrics and websocket transitive pins. Check concurrency separately|
 |Bun 1.4.5|Matches sibling Alula workspace, build only. Lit 3, @hawk2/alula 1.0.0-rc.1 (sibling MIT), KaTeX and PDF.js package validation pending|
-|protoc 32.1|Native Linux descriptor generation, BSD-3-Clause. Zig bindings selection pending|
+|protoc 32.1|Native Linux descriptor generation, BSD-3-Clause. Zig bindings via zig-protobuf 622e9e84|
 |Zstd 1.5.7|BSD option, scalar C source via Zig, WASM portability pending|
 |PDFium|BSD-style plus third parties, pin GN/Ninja and DEPS tree, disable JS/XFA|
 |libzip / libxml2|BSD-style / MIT, C with bounded decompression and external resolution off|
@@ -34,7 +34,7 @@ Only format dependencies belong in browser builds. Full transitive notices, vuln
 
 Verified Zig 0.15.2 on Linux x86_64. zig build proto test passed 13 steps and two tests (httpz init/router/deinit with leak detection, BLAKE3 reference digest). Fixed protoc include prefix mismatch. Bun 1.4.5 strict typecheck and one descriptor-based wire round trip passed. This exercises protoc itself, not Zig generated bindings or a live server. CI definition added, hosted result unverified. Frontend packages reserve workspace names only. E2E and app builds await reader work.
 
-M0 Linux native checkpoint. CMake 3.31.6 and zig cc built zlib 1.3.1, libzip 1.11.4 and libxml2 2.14.6 from verified archives. Running epub-test before installation failed on missing libxml2.a. After installation zig build epub-test passed both static-link tests (truncated ZIP and valid/truncated XML). This establishes ABI smoke coverage only. zig build, frozen Bun install and lint passed. See native/notices for extracted upstream licenses. The fetched websocket Zig package contains no top-level license file. Confirm upstream terms before distribution. Make, host headers and archiver still require a pinned build image. PDFium, Xapian, USearch and SymEngine builds remain open.
+M0 Linux native checkpoint. CMake 3.31.6 and zig cc built zlib 1.3.1, libzip 1.11.4 and libxml2 2.14.6 from verified archives. Running epub-test before installation failed on missing libxml2.a. After installation zig build epub-test passed both static-link tests (truncated ZIP and valid/truncated XML). This establishes ABI smoke coverage only. zig build, frozen Bun install and lint passed. See native/notices for extracted upstream licenses. The Zig package cache omits the websocket license. The pinned source archive includes it (MIT), now copied into native/notices. Make, host headers and archiver still require a pinned build image. PDFium, Xapian, USearch and SymEngine builds remain open.
 
 ## M1 framing checkpoint
 
@@ -73,3 +73,5 @@ M0 PDFium dependency update. Pinned GN 2673, Ninja 1.12.1, Chromium Clang, Rust 
 Hosted CI run 52461115480 succeeded for 1226186 (includes PDFium header compilation only). M0 Protobuf checkpoint. Pinned zig-protobuf commit 622e9e84 (upstream tag v4.0.0, manifest version 3.0.0, minimum Zig 0.15.1). Upstream declares the same generator artifact twice, so Zig Build compiles its generator entry point directly. The official protoc 32.1 zip contains the same Linux executable digest as the earlier Maven download. zig build test proto passed 28 tests including generated Zig decode and exact re-encoding of a protoc-produced message. Bun wire verification and strict typecheck passed.
 
 M1 adversarial checks. Added an explicit byte budget for reparsing semantic fields, rejected self-predecessors, repeated split targets and isolated merge entries. Corrected the mutation position in the test after its precondition identified a wrong byte. zig build test passed 31 tests, including 512 reproducible payload mutations with recomputed chunk and directory hashes, and each one-bit mutation of a compressed semantic frame with output canaries. This is bounded fuzz smoke coverage. Continuous coverage-guided fuzzing remains separate.
+
+M0 notice checkpoint. Verified the pinned websocket source license. Collected notices for Xapian, GMP, m4 and the PDFium source tree in a local review bundle, including the third-party terms for AGG, Abseil, ICU, LCMS, HarfBuzz, FreeType, OpenJPEG and libjpeg-turbo. Both notice modes passed. bun audit reported zero advisories for seven locked development dependencies. This check covers the Bun registry only. TypeScript uses Apache-2.0, Prettier, @noble/hashes and @types/bun use MIT. Release SBOM, native vulnerability analysis and distribution permission remain separate.
