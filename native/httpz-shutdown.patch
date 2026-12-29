@@ -1,0 +1,45 @@
+--- a/src/worker.zig
++++ b/src/worker.zig
+@@ -503,4 +503,5 @@
+         pub fn deinit(self: *Self) void {
+             const allocator = self.allocator;
++            self.thread_pool.stop();
+
+             self.websocket.deinit();
+@@ -867,5 +868,5 @@
+             switch (http_conn._state) {
+                 .request => self.request_list.remove(conn),
+-                .handover => self.handover_list.remove(conn),
++                .handover => {}, // processSignal already detached this batch.
+                 .keepalive => self.keepalive_list.remove(conn),
+                 .active => unreachable,
+@@ -951,5 +952,11 @@
+                 conn = c.next;
+                 const http_conn = c.protocol.http;
+-                posix.close(http_conn.stream.handle);
++                // processHTTPData closes the fd before queueing a handover.
++                // Disowned sockets also no longer belong to the worker.
++                const released = list == &self.handover_list.inner and switch (http_conn.handover) {
++                    .close, .unknown, .disown => true,
++                    else => false,
++                };
++                if (!released) posix.close(http_conn.stream.handle);
+                 http_conn.deinit(allocator);
+             }
+--- a/src/httpz.zig
++++ b/src/httpz.zig
+@@ -436,4 +436,6 @@
+                     thrd.join();
+                 }
++                // Nonblocking workers may still receive accept events until joined.
++                posix.close(listener);
+             }
+         }
+@@ -469,6 +471,6 @@
+                     // NonBlocking should be used)
+                     posix.shutdown(l, .recv) catch {};
++                    posix.close(l);
+                 }
+-                posix.close(l);
+             }
+         }
