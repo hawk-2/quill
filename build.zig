@@ -44,7 +44,35 @@ pub fn build(b: *std.Build) void {
         "decompress/zstd_decompress_block.c",
     } });
     b.installArtifact(b.addLibrary(.{ .name = "quilldoc", .root_module = core }));
+    const cli_module = b.createModule(.{ .root_source_file = b.path("src/cli/quilldoc.zig"), .target = target, .optimize = optimize });
+    cli_module.addImport("quilldoc", core);
+    const cli = b.addExecutable(.{ .name = "quilldoc", .root_module = cli_module });
+    b.installArtifact(cli);
+    const run_cli = b.addRunArtifact(cli);
+    if (b.args) |args| run_cli.addArgs(args);
+    b.step("quilldoc", "Inspect or validate a QuillDoc container").dependOn(&run_cli.step);
     const test_step = b.step("test", "Run unit, integration and conformance tests");
+    const verify_pair = b.addRunArtifact(cli);
+    verify_pair.addArg("validate");
+    verify_pair.addFileArg(b.path("tests/conformance/compressed.quilldoc"));
+    verify_pair.addArg("--previous");
+    verify_pair.addFileArg(b.path("tests/conformance/previous.quilldoc"));
+    verify_pair.expectStdOutEqual("valid revision pair\n");
+    test_step.dependOn(&verify_pair.step);
+    const reject = b.addRunArtifact(cli);
+    reject.addArg("validate");
+    reject.addFileArg(b.path("tests/conformance/cycle.quilldoc"));
+    reject.expectExitCode(1);
+    reject.expectStdErrEqual("quilldoc: InvalidFormat\n");
+    test_step.dependOn(&reject.step);
+    const inspect = b.addRunArtifact(cli);
+    inspect.addArg("inspect");
+    inspect.addFileArg(b.path("tests/conformance/minimal.quilldoc"));
+    inspect.expectStdOutEqual(
+        \\{"checked":"header, directory and manifest only","major":1,"minor":0,"document":"01900000000070008000000000000001","revision":"01900000000070008000000000000002","title":"Q","language":"und","bytes":1240,"chunks":12,"sources":0}
+        \\
+    );
+    test_step.dependOn(&inspect.step);
     const fixtures = b.step("conformance", "Run QuillDoc fixtures");
     const unit = b.addTest(.{ .root_module = core });
     test_step.dependOn(&b.addRunArtifact(unit).step);

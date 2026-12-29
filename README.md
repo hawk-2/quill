@@ -65,3 +65,15 @@ CHECKS
 ```
 
 For the full native sequence use the commands in .github/workflows/check.yml. Prepare the PDFium sources before running its offline build. Avoid alternating host and container CMake builds in one checkout because CMake records absolute paths. The wrapper mounts the checkout writable and the prepared Zig package cache read-only. It places container build caches under .tools/container-home. Use it only with trusted build commands. No application image is published.
+
+## QuillDoc tools
+
+Run `zig build` and use the installed CLI on immutable, regular files. The following examples use the repository's synthetic fixtures.
+
+```sh
+zig-out/bin/quilldoc inspect tests/conformance/textbook.quilldoc
+zig-out/bin/quilldoc validate tests/conformance/literary.quilldoc
+zig-out/bin/quilldoc validate tests/conformance/compressed.quilldoc --previous tests/conformance/previous.quilldoc
+```
+
+Inspection reads the header, directory and manifest only. JSON output identifies that scope. Validation checks the complete structure, including decoded asset hashes. Supply the previous revision to check predecessor identity and old node references. Validation uses read-only private file mappings and a shared 128 MiB scratch budget. Do not modify or truncate the files while they are mapped. A shared file lock is advisory. Exit codes are 0 for success, 1 for an input or processing error and 2 for incorrect arguments.
