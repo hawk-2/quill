@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-M0 and M1 remain in progress. Linux x86_64 local probes now link PDFium, libzip, libxml2, Xapian, USearch and SymEngine. Verify hosted cold builds, pin the host build environment and complete native dependency review. M1 has native reader and writer coverage. Next audit remaining registry and resource boundary cases against QUILLDOC §§4–10 before starting M2. Release licensing and cross-target testing remain open. The chronological entries below record earlier checkpoints.
+M0 and M1 remain in progress. Linux x86_64 local probes now link PDFium, libzip, libxml2, Xapian, USearch and SymEngine. Verify the hosted container builds and complete native dependency review. M1 has native reader and writer coverage. Next audit remaining registry and resource boundary cases against QUILLDOC §§4–10 before starting M2. Release licensing and cross-target testing remain open. The chronological entries below record earlier checkpoints.
 
 ## Baseline and dependency order
 
@@ -97,3 +97,5 @@ Hosted CI run 52464847965 passed both Linux and PDFium jobs for 6e4121b, includi
 M1 codec limits. Full validation now checks Zstandard frame bounds, declared output size and window before allocating the output. The layout pass verifies all stored hashes first. Added zero-budget checks at 4 MiB and the next larger window, decoded and stored ceilings for every chunk type, and an optional extension whose bytes remain integrity checked. Unknown codecs cannot satisfy required semantic references. Debug passed 37/37.
 
 M1 lookup normalization. Applied the index S encoding constraints to fields used as lookup labels (problem and subproblem labels, page namespace and printed label). Ordinary projection text remains byte-exact. Tests cover composed and decomposed UTF-8 and the 4096-byte ceiling. After clearing stale Zig cache metadata, the clean local Debug build passed 38/38. The previous codec checkpoint also passed 37/37 ReleaseSafe.
+
+M0 pinned Linux build environment. The digest-pinned Debian trixie base uses both signed snapshots from 2026-12-20 to match the glibc security update. The main snapshot alone lacked the matching development headers. Verified the resolved manifest of 165 packages by SHA-256 during image construction. GCC 14.2.0, libstdc++-14-dev 14.2.0-19 and libc6-dev 2.41-12+deb13u6. The offline wrapper mounts prepared Zig packages read-only, isolates the build cache and runs the compiler without external networking. Using the local image, the README sequence passed zig build, all 38 tests, formatting, strict TypeScript, fixture regeneration checks and Bun Protobuf integration. PDFium GN generated 797 targets offline. Full native cold builds in this image still require hosted verification. Digest pins and manifest checks alone do not prove bit-identical output.

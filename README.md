@@ -49,3 +49,19 @@ zig build pdfium-test --summary all
 ```
 
 The GN build uses two Ninja jobs. It links PDFium statically and uses the host GNU C++ runtime. The test embeds a synthetic one-page PDF and checks rendering, glyph geometry, character extraction and rejection of truncated input. It never opens an external document.
+
+## Pinned Linux build environment
+
+Use a fresh Linux x86_64 checkout and Docker with BuildKit. Run the initial preparation, PATH export and frozen Bun install above. BuildKit needs network access to construct the image from the digest-pinned Debian base and signed Debian and security archive snapshots. The build commands then run without external network access. The loopback interface remains available for httpz tests.
+
+```sh
+bash native/offline.sh bash -euo pipefail <<'CHECKS'
+zig build
+zig build test --summary all
+bun run lint
+bun run build
+bun run test
+CHECKS
+```
+
+For the full native sequence use the commands in .github/workflows/check.yml. Prepare the PDFium sources before running its offline build. Avoid alternating host and container CMake builds in one checkout because CMake records absolute paths. The wrapper mounts the checkout writable and the prepared Zig package cache read-only. It places container build caches under .tools/container-home. Use it only with trusted build commands. No application image is published.

@@ -19,20 +19,21 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun audit
       - run: bash native/notices.sh
-      - run: bun run lint
-      - run: zig build
-      - run: bash native/epub.sh
-      - run: zig build epub-test --summary all
-      - run: bash native/usearch.sh
-      - run: zig build usearch-test --summary all
-      - run: zig build pdfium-headers --summary all
-      - run: zig build test --summary all
-      - run: bun run build
-      - run: bun run test
-      - run: bash native/xapian.sh
-      - run: zig build xapian-test --summary all
-      - run: bash native/symengine.sh
-      - run: zig build symengine-test --summary all
+      - name: Build and verify offline in the pinned Linux image
+        run: |
+          bash native/offline.sh bash -euo pipefail <<'CHECKS'
+          bun run lint
+          zig build
+          bash native/epub.sh
+          bash native/usearch.sh
+          zig build test proto epub-test usearch-test pdfium-headers --summary all
+          bun run build
+          bun run test
+          bash native/xapian.sh
+          zig build xapian-test --summary all
+          bash native/symengine.sh
+          zig build symengine-test --summary all
+          CHECKS
   pdfium:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -45,5 +46,9 @@ jobs:
           echo "$PWD/.tools" >> "$GITHUB_PATH"
       - run: bash native/pdfium-prepare.sh
       - run: bash native/notices.sh --pdfium
-      - run: bash native/pdfium.sh
-      - run: zig build pdfium-test --summary all
+      - name: Build and verify PDFium offline in the pinned Linux image
+        run: |
+          bash native/offline.sh bash -euo pipefail <<'CHECKS'
+          bash native/pdfium.sh
+          zig build pdfium-test --summary all
+          CHECKS
