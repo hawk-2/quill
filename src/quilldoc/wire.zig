@@ -168,3 +168,19 @@ pub fn verifyLayout(allocator: mem.Allocator, file: []const u8, limits: Limits) 
     }
     return h;
 }
+
+/// Search only a verified directory.
+pub fn findEntry(directory: []const u8, id: u32) !Entry {
+    var lo: usize = 0;
+    var hi = directory.len / 64;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        const record = directory[mid * 64 ..][0..64];
+        switch (std.math.order(read(u32, record), id)) {
+            .lt => lo = mid + 1,
+            .gt => hi = mid,
+            .eq => return Entry.parse(record),
+        }
+    }
+    return error.UnresolvedReference;
+}

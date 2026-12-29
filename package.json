@@ -10,8 +10,8 @@
     "format": "zig fmt src tests build.zig build.zig.zon && prettier --write package.json web tests/**/*.ts tsconfig.json",
     "lint": "zig fmt --check src tests build.zig build.zig.zon && prettier --check package.json web tests/**/*.ts tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "test": "bun tests/conformance/golden.ts && bun test tests/integration",
-    "build": "zig build proto && bun run typecheck"
+    "test": "zig build install proto wasm && bun tests/conformance/golden.ts && bun test tests/integration",
+    "build": "zig build proto wasm && bun run typecheck"
   },
   "devDependencies": {
     "@noble/hashes": "1.8.0",

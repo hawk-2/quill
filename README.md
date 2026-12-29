@@ -77,3 +77,17 @@ zig-out/bin/quilldoc validate tests/conformance/compressed.quilldoc --previous t
 ```
 
 Inspection reads the header, directory and manifest only. JSON output identifies that scope. Validation checks the complete structure, including decoded asset hashes. Supply the previous revision to check predecessor identity and old node references. Validation uses read-only private file mappings and a shared 128 MiB scratch budget. Do not modify or truncate the files while they are mapped. A shared file lock is advisory. Exit codes are 0 for success, 1 for an input or processing error and 2 for incorrect arguments.
+
+## Range access and browser decoder
+
+`quilldoc.reader.Reader.open` borrows a revision-stable source and an optional cache buffer. Release the owned directory with `deinit`. Use `quilldoc.query.Query.init` for one bounded set of lookups. Supply separate arena, scratch and cache buffers. Query results borrow the arena. Use `page`, `passage`, `problems`, `node` and `asset` to resolve structural keys. An empty result means no matching list. Missing node and asset IDs return UnresolvedReference. Only full validation checks unrelated chunks.
+
+Run `zig build wasm` to install `zig-out/bin/quilldoc.wasm`. The scalar ReleaseSafe reactor uses Zig's bundled libc and a single Web Crypto entropy import. The module has an 80 MiB memory ceiling. Its fixed buffers reserve 16 MiB each for the directory, output and validation scratch, plus 16 MiB and 64 KiB for input. Complete-file validation in WASM is intended for bounded inputs. Large documents use ranges.
+
+Bundle `@hawk2/quilldoc/worker` as a dedicated worker and provide the trusted build's module bytes and an application-selected URL. Send one message at a time and await each reply.
+
+- `{ op: "open", wasm: ArrayBuffer, url: string }` opens a revision.
+- `{ op: "chunk", id: number, kind: number }` returns integrity-checked, decoded bytes. Treat these as untrusted data until the corresponding schema is checked.
+- `{ op: "close" }` drops the revision. Terminate the worker to interrupt a pending request.
+
+The HTTP adapter requires 206 responses, identity encoding, exact ranges and a stable strong ETag. Cross-origin services must expose Content-Range, ETag and Content-Encoding and allow If-Match. A changed revision invalidates the worker session. The adapter never follows links from document metadata. `bun run test` builds the CLI and WASM, compares every fixture and exercises a Bun worker against a loopback range server.

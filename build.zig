@@ -4,45 +4,23 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const opts = .{ .target = target, .optimize = optimize };
-    const zstd = b.dependency("zstd", .{});
-    const core = b.addModule("quilldoc", .{
-        .root_source_file = b.path("src/quilldoc/root.zig"),
-        .target = target,
-        .optimize = optimize,
+    const core = formatModule(b, target, optimize, true);
+    const browser = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi });
+    const wasm_module = b.createModule(.{
+        .root_source_file = b.path("src/wasm/quilldoc.zig"),
+        .target = browser,
+        .optimize = .ReleaseSafe,
         .link_libc = true,
     });
-    const unicode = b.dependency("utf8proc", .{});
-    core.addIncludePath(unicode.path(""));
-    core.addCSourceFile(.{ .file = unicode.path("utf8proc.c"), .flags = &.{"-DUTF8PROC_STATIC"} });
-    core.addIncludePath(zstd.path("lib"));
-    core.addCSourceFiles(.{ .root = zstd.path("lib"), .flags = &.{ "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0" }, .files = &.{
-        "common/debug.c",
-        "common/entropy_common.c",
-        "common/error_private.c",
-        "common/fse_decompress.c",
-        "common/pool.c",
-        "common/threading.c",
-        "common/xxhash.c",
-        "common/zstd_common.c",
-        "compress/fse_compress.c",
-        "compress/hist.c",
-        "compress/huf_compress.c",
-        "compress/zstd_compress.c",
-        "compress/zstd_compress_literals.c",
-        "compress/zstd_compress_sequences.c",
-        "compress/zstd_compress_superblock.c",
-        "compress/zstd_double_fast.c",
-        "compress/zstd_fast.c",
-        "compress/zstd_lazy.c",
-        "compress/zstd_ldm.c",
-        "compress/zstd_opt.c",
-        "compress/zstd_preSplit.c",
-        "compress/zstdmt_compress.c",
-        "decompress/huf_decompress.c",
-        "decompress/zstd_ddict.c",
-        "decompress/zstd_decompress.c",
-        "decompress/zstd_decompress_block.c",
-    } });
+    wasm_module.addImport("quilldoc", formatModule(b, browser, .ReleaseSafe, false));
+    wasm_module.export_symbol_names = &.{ "inputPtr", "inputCapacity", "outputPtr", "validate", "openHeader", "openDirectory", "findEntry", "decode" };
+    const wasm = b.addExecutable(.{ .name = "quilldoc", .root_module = wasm_module });
+    wasm.entry = .disabled;
+    wasm.wasi_exec_model = .reactor;
+    wasm.stack_size = 2 << 20;
+    wasm.max_memory = 80 << 20;
+    const install_wasm = b.addInstallArtifact(wasm, .{});
+    b.step("wasm", "Build the bounded scalar browser decoder").dependOn(&install_wasm.step);
     b.installArtifact(b.addLibrary(.{ .name = "quilldoc", .root_module = core }));
     const cli_module = b.createModule(.{ .root_source_file = b.path("src/cli/quilldoc.zig"), .target = target, .optimize = optimize });
     cli_module.addImport("quilldoc", core);
@@ -142,4 +120,50 @@ pub fn build(b: *std.Build) void {
     const generate = b.step("proto", "Generate internal descriptors and Zig bindings");
     generate.dependOn(&b.addInstallFile(descriptor, "proto/quill.pb").step);
     generate.dependOn(&b.addInstallDirectory(.{ .source_dir = bindings, .install_dir = .prefix, .install_subdir = "proto" }).step);
+}
+
+fn formatModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, writer: bool) *std.Build.Module {
+    const zstd = b.dependency("zstd", .{});
+    const options = std.Build.Module.CreateOptions{
+        .root_source_file = b.path("src/quilldoc/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    };
+    const core = if (writer) b.addModule("quilldoc", options) else b.createModule(options);
+    const unicode = b.dependency("utf8proc", .{});
+    core.addIncludePath(unicode.path(""));
+    core.addCSourceFile(.{ .file = unicode.path("utf8proc.c"), .flags = &.{"-DUTF8PROC_STATIC"} });
+    core.addIncludePath(zstd.path("lib"));
+    core.addCSourceFiles(.{ .root = zstd.path("lib"), .flags = &.{ "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0" }, .files = &.{
+        "common/debug.c",
+        "common/entropy_common.c",
+        "common/error_private.c",
+        "common/fse_decompress.c",
+        "common/pool.c",
+        "common/threading.c",
+        "common/xxhash.c",
+        "common/zstd_common.c",
+        "decompress/huf_decompress.c",
+        "decompress/zstd_ddict.c",
+        "decompress/zstd_decompress.c",
+        "decompress/zstd_decompress_block.c",
+    } });
+    if (writer) core.addCSourceFiles(.{ .root = zstd.path("lib"), .flags = &.{ "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0" }, .files = &.{
+        "compress/fse_compress.c",
+        "compress/hist.c",
+        "compress/huf_compress.c",
+        "compress/zstd_compress.c",
+        "compress/zstd_compress_literals.c",
+        "compress/zstd_compress_sequences.c",
+        "compress/zstd_compress_superblock.c",
+        "compress/zstd_double_fast.c",
+        "compress/zstd_fast.c",
+        "compress/zstd_lazy.c",
+        "compress/zstd_ldm.c",
+        "compress/zstd_opt.c",
+        "compress/zstd_preSplit.c",
+        "compress/zstdmt_compress.c",
+    } });
+    return core;
 }

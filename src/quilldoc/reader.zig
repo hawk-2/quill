@@ -99,18 +99,7 @@ pub const Reader = struct {
     }
 
     pub fn entry(self: *const Reader, id: u32) !w.Entry {
-        var lo: usize = 0;
-        var hi = self.directory.len / 64;
-        while (lo < hi) {
-            const mid = lo + (hi - lo) / 2;
-            const record = self.directory[mid * 64 ..][0..64];
-            switch (std.math.order(w.read(u32, record), id)) {
-                .lt => lo = mid + 1,
-                .gt => hi = mid,
-                .eq => return w.Entry.parse(record),
-            }
-        }
-        return error.UnresolvedReference;
+        return w.findEntry(self.directory, id);
     }
 
     fn remember(self: *Reader, id: u32, data: []const u8) void {
