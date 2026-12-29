@@ -566,3 +566,102 @@ test "independent Zstandard textbook frames reconstruct the exact canonical raw 
     const rewritten = try encoded.finish(scratch, .{});
     try q.validate.correction(prior, rewritten, scratch, .{});
 }
+
+const Trace = struct {
+    data: []const u8,
+    requests: usize = 0,
+    transferred: usize = 0,
+    fault: enum { none, short, changed } = .none,
+
+    fn source(self: *Trace) q.reader.Source {
+        return .{ .context = self, .size = self.data.len, .readFn = fetch };
+    }
+
+    fn fetch(ctx: *const anyopaque, offset: u64, dst: []u8) q.reader.Source.Error!usize {
+        const self: *Trace = @ptrCast(@alignCast(@constCast(ctx)));
+        self.requests += 1;
+        switch (self.fault) {
+            .short => return dst.len - 1,
+            .changed => return error.RevisionChanged,
+            .none => {},
+        }
+        try q.reader.Source.bytes(self.data).read(offset, dst);
+        self.transferred += dst.len;
+        return dst.len;
+    }
+};
+
+test "lazy opening and bounded cache avoid unrelated reads and reject source changes" {
+    var trace = Trace{ .data = golden };
+    var cache: [16]u8 = undefined;
+    var reader = try q.reader.Reader.open(t.allocator, trace.source(), .{}, &cache);
+    defer reader.deinit();
+    try t.expectEqual(2, trace.requests);
+    try t.expectEqual(128 + 768, trace.transferred);
+    var out: [256]u8 = undefined;
+    var scratch: [256]u8 = undefined;
+    try t.expectError(error.ResourceLimit, reader.read(3, .index_root, out[0..7], &scratch));
+    try t.expectError(error.ResourceLimit, reader.read(3, .index_root, &out, scratch[0..7]));
+    try t.expectError(error.UnresolvedReference, reader.read(1, .asset, &out, &scratch));
+    try t.expectError(error.UnresolvedReference, reader.entry(13));
+    try t.expectEqual(2, trace.requests);
+    for ([_]u32{ 3, 4, 3, 5, 4 }) |id| {
+        const bytes = try reader.read(id, .index_root, &out, &scratch);
+        try t.expectEqualSlices(u8, try chunk(id, 2), bytes);
+        @memset(&out, 0);
+    }
+    try t.expectEqual(5, trace.requests);
+    try t.expectEqual(128 + 768 + 24, trace.transferred);
+    trace.fault = .changed;
+    try t.expectError(error.RevisionChanged, reader.read(3, .index_root, &out, &scratch));
+    trace.fault = .short;
+    try t.expectError(error.Io, reader.read(3, .index_root, &out, &scratch));
+    try t.expectError(error.Io, q.reader.Reader.open(t.allocator, trace.source(), .{}, &.{}));
+}
+
+test "unfetched damage is detected on demand and never enters cache" {
+    var data = golden[0..golden.len].*;
+    var cache: [128]u8 = undefined;
+    var reader = try q.reader.Reader.open(t.allocator, q.reader.Source.bytes(&data), .{}, &cache);
+    defer reader.deinit();
+    const e = try reader.entry(12);
+    const start: usize = @intCast(e.offset);
+    data[start] ^= 1;
+    var out: [64]u8 = undefined;
+    var scratch: [64]u8 = undefined;
+    _ = try reader.read(3, .index_root, &out, &scratch);
+    try t.expectError(error.Integrity, reader.read(12, .semantic, &out, &scratch));
+    data[start] ^= 1;
+    data[start + 29] = 1;
+    try t.expectError(error.InvalidFormat, reader.read(12, .semantic, &out, &scratch));
+    data[start + 29] = 0;
+    try t.expectEqualSlices(u8, try chunk(12, 4), try reader.read(12, .semantic, &out, &scratch));
+}
+
+test "positional and mapped reads decode the same independent compressed frames" {
+    var temp = t.tmpDir(.{});
+    defer temp.cleanup();
+    const file = @embedFile("compressed.quilldoc");
+    try temp.dir.writeFile(.{ .sub_path = "book", .data = file });
+    const handle = try temp.dir.openFile("book", .{});
+    defer handle.close();
+    try handle.seekTo(7);
+    try t.expectError(error.ResourceLimit, q.reader.Mapping.init(handle, file.len - 1));
+    var mapping = try q.reader.Mapping.init(handle, file.len);
+    defer mapping.deinit();
+    const scratch = try t.allocator.alloc(u8, 256 * 1024);
+    defer t.allocator.free(scratch);
+    var out: [2048]u8 = undefined;
+    for ([_]q.reader.Source{ try q.reader.Source.file(&handle), q.reader.Source.bytes(mapping.data) }) |source| {
+        var reader = try q.reader.Reader.open(t.allocator, source, .{}, &.{});
+        defer reader.deinit();
+        const last: u32 = @intCast(reader.directory.len / 64);
+        for (0..4) |i| {
+            const id = last - @as(u32, @intCast(i));
+            const e = try reader.entry(id);
+            const bytes = try reader.read(id, @enumFromInt(e.kind), &out, scratch);
+            try t.expectEqualSlices(u8, try rawFixtureChunk(@embedFile("textbook.quilldoc"), id, e.kind), bytes);
+        }
+    }
+    try t.expectEqual(7, try handle.getPos());
+}

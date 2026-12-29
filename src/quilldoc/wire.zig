@@ -109,17 +109,18 @@ pub const Entry = struct {
 };
 
 const Range = struct {
-    start: usize,
-    end: usize,
+    start: u64,
+    end: u64,
     fn before(_: void, a: Range, b: Range) bool {
         return a.start < b.start;
     }
 };
 
-/// Checks framing and stored hashes, not decoded semantics. Input remains borrowed.
-pub fn verifyLayout(allocator: mem.Allocator, file: []const u8, limits: Limits) !Header {
-    const h = try Header.parse(file, file.len, limits);
-    const dir = file[@intCast(h.directory_offset)..];
+/// Validate the complete directory for a parsed header. Stored bytes and padding
+/// are checked separately when fetched, so large offsets stay 64-bit on WASM.
+pub fn verifyDirectory(allocator: mem.Allocator, h: Header, dir: []const u8, limits: Limits) !void {
+    if (h.directory_offset > h.size or dir.len != h.size - h.directory_offset or dir.len == 0 or dir.len % 64 != 0) return error.InvalidFormat;
+    if (dir.len / 64 > limits.entries) return error.ResourceLimit;
     if (!mem.eql(u8, &h.directory_hash, &q.hash(dir))) return error.Integrity;
     if (dir.len / 64 > limits.scratch_bytes / @sizeOf(Range)) return error.ResourceLimit;
     const ranges = try allocator.alloc(Range, dir.len / 64);
@@ -137,16 +138,33 @@ pub fn verifyLayout(allocator: mem.Allocator, file: []const u8, limits: Limits) 
     }
     // Physical order is independent of chunk ID. Reject overlap before hashing ranges.
     mem.sortUnstable(Range, ranges, {}, Range.before);
-    var end: usize = h.length;
+    var end: u64 = h.length;
     for (ranges) |r| {
-        if (r.start < end or r.start - end >= 8 or !mem.allEqual(u8, file[end..r.start], 0)) return error.InvalidFormat;
+        if (r.start < end or r.start - end >= 8) return error.InvalidFormat;
         end = r.end;
     }
-    const off: usize = @intCast(h.directory_offset);
-    if (off - end >= 8 or !mem.allEqual(u8, file[end..off], 0)) return error.InvalidFormat;
-    for (0..ranges.len) |i| {
+    if (h.directory_offset - end >= 8) return error.InvalidFormat;
+}
+
+pub fn padding(end: u64) usize {
+    return @intCast((8 - end % 8) % 8);
+}
+
+fn checkPadding(file: []const u8, end: usize) !void {
+    if (!mem.allEqual(u8, file[end..][0..padding(end)], 0)) return error.InvalidFormat;
+}
+
+/// Checks framing and stored hashes, not decoded semantics. Input remains borrowed.
+pub fn verifyLayout(allocator: mem.Allocator, file: []const u8, limits: Limits) !Header {
+    const h = try Header.parse(file, file.len, limits);
+    const dir = file[@intCast(h.directory_offset)..];
+    try verifyDirectory(allocator, h, dir, limits);
+    try checkPadding(file, h.length);
+    for (0..dir.len / 64) |i| {
         const e = try Entry.parse(dir[i * 64 ..][0..64]);
-        if (!mem.eql(u8, &e.digest, &q.hash(file[@intCast(e.offset)..][0..@intCast(e.stored)]))) return error.Integrity;
+        const end: usize = @intCast(e.offset + e.stored);
+        try checkPadding(file, end);
+        if (!mem.eql(u8, &e.digest, &q.hash(file[@intCast(e.offset)..end]))) return error.Integrity;
     }
     return h;
 }

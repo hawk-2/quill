@@ -15,6 +15,7 @@ pub const index = @import("index.zig");
 pub const writer = @import("writer.zig");
 pub const validate = @import("validate.zig");
 pub const wire = @import("wire.zig");
+pub const reader = @import("reader.zig");
 pub const frame = @import("frame.zig");
 
 pub fn validId(id: Id) bool {
