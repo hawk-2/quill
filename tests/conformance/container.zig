@@ -484,3 +484,44 @@ test "opaque optional chunks still require integrity and cannot satisfy required
     @memcpy(file[88..120], &q.hash(dir));
     try t.expectError(error.UnresolvedReference, q.validate.structure(&file, &scratch, .{}));
 }
+
+test "v1 semantic registry uses the assigned type numbers and required fields" {
+    const s = q.schema;
+    const types = [_]s.NodeType{
+        .document,   .part,       .chapter,             .section,         .act,              .scene,   .heading, .paragraph,
+        .quotation,  .verse,      .dialogue,            .inline_equation, .display_equation, .theorem, .proof,   .exercise_set,
+        .problem,    .subproblem, .shared_instructions, .figure,          .diagram,          .image,   .table,   .table_row,
+        .table_cell, .footnote,   .citation,            .cross_reference, .page_boundary,
+    };
+    const id = comptime fixtureId(5);
+    const common = "\x01\x80\x02\x60";
+    const minimal = "\xa2" ++ common;
+    var record: [128]u8 = undefined;
+    for (types, 1..) |kind, number| {
+        const payload: []const u8 = switch (number) {
+            11, 12, 13 => "\xa3" ++ common ++ "\x10\x61x",
+            17 => "\xa4" ++ common ++ "\x03\x611\x10\x80",
+            18 => "\xa3" ++ common ++ "\x03\x61a",
+            20, 21, 22 => "\xa5" ++ common ++ "\x10\x58\x20" ++ ("\x42" ** 32) ++ "\x11\x69image/png\x12\x60",
+            23 => "\xa3" ++ common ++ "\x10\x01",
+            25 => "\xa4" ++ common ++ "\x10\x01\x11\x01",
+            28 => "\xa3" ++ common ++ "\x10\x50" ++ id,
+            29 => "\xa5" ++ common ++ "\x10\x64body\x11\x611\x12\x00",
+            else => minimal,
+        };
+        const bytes = try s.writeRecord(&record, id, kind, payload, &.{});
+        try t.expectEqual(number, w.read(u16, bytes[4..]));
+        try t.expectEqual(kind, (try s.Record.parse(bytes, &.{})).kind);
+        if (payload.len > minimal.len) {
+            try t.expectError(error.InvalidFormat, s.writeRecord(&record, id, kind, minimal, &.{}));
+        } else {
+            try t.expectError(error.InvalidFormat, s.writeRecord(&record, id, kind, "\xa3" ++ common ++ "\x10\x00", &.{}));
+        }
+    }
+    const bytes = try s.writeRecord(&record, id, .document, minimal, &.{});
+    w.put(u16, record[4..], 30);
+    try t.expectError(error.Unsupported, s.Record.parse(bytes, &.{}));
+    w.put(u16, record[4..], 1);
+    w.put(u16, record[6..], 2);
+    try t.expectError(error.Unsupported, s.Record.parse(bytes, &.{}));
+}
