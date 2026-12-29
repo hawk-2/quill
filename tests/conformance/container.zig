@@ -66,10 +66,16 @@ test "rehashed directory cannot authorize overlap, duplicate IDs or wrapping off
 }
 
 fn chunk(id: u32, kind: u16) ![]const u8 {
-    if (id == 0 or id > 12) return error.UnresolvedReference;
-    const e = try w.Entry.parse(golden[golden.len - 768 + (id - 1) * 64 ..][0..64]);
+    return rawFixtureChunk(golden, id, kind);
+}
+
+fn rawFixtureChunk(file: []const u8, id: u32, kind: u16) ![]const u8 {
+    const h = try w.verifyLayout(t.allocator, file, .{});
+    const dir = file[@intCast(h.directory_offset)..];
+    if (id == 0 or id > dir.len / 64) return error.UnresolvedReference;
+    const e = try w.Entry.parse(dir[(id - 1) * 64 ..][0..64]);
     if (e.kind != kind or e.id != id or e.codec != 0) return error.InvalidFormat;
-    return golden[@intCast(e.offset)..][0..@intCast(e.stored)];
+    return file[@intCast(e.offset)..][0..@intCast(e.stored)];
 }
 
 test "manifest roots resolve ordinal zero and exact node envelope" {
@@ -378,4 +384,54 @@ test "mutated Zstandard frames respect output bounds" {
             try t.expectEqual(0xaa, out[30]);
         }
     }
+}
+
+fn lookupFixture(file: []const u8, kind: q.index.Kind, key: q.index.Key) !?[]const u8 {
+    var sources: [1]u32 = undefined;
+    const h = try w.verifyLayout(t.allocator, file, .{});
+    const manifest = try q.schema.Manifest.parse(try rawFixtureChunk(file, 1, 1), h, &sources);
+    const root_id = manifest.indexes[@intFromEnum(kind) - 1];
+    var storage: [16]q.index.Descriptor = undefined;
+    const root = try q.index.Root.parse(kind, try rawFixtureChunk(file, root_id, 2), &storage);
+    const d = try root.select(key) orelse return null;
+    const page = try q.index.Page.parse(kind, try rawFixtureChunk(file, d.chunk, 3), d.fence);
+    return page.find(key);
+}
+
+fn fixtureId(n: u8) q.Id {
+    return .{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, n };
+}
+
+fn expectSpan(span: []const u8, n: u8, start: u32, end: u32) !void {
+    try t.expectEqualSlices(u8, &fixtureId(n), span[0..16]);
+    try t.expectEqual(start, w.read(u32, span[16..]));
+    try t.expectEqual(end, w.read(u32, span[20..]));
+}
+
+test "segmented Unicode passage returns exact UTF-8 byte ranges" {
+    const file = @embedFile("literary.quilldoc");
+    try t.expectEqualStrings("e723fc5184af395a741143c85212692973a4d5bbe449d8ed7c5072998ffc1f68", &std.fmt.bytesToHex(q.hash(file), .lower));
+    for (0..2) |segment| {
+        const value = try lookupFixture(file, .passage, .{ .first = "chapter/line", .number = segment }) orelse return error.MissingSpan;
+        try t.expectEqual(28, value.len);
+        try t.expectEqual(1, w.read(u32, value));
+        try expectSpan(value[4..], 5, if (segment == 0) 0 else "雪".len, if (segment == 0) "雪".len else "雪 falls".len);
+    }
+    try t.expect(try lookupFixture(file, .passage, .{ .first = "chapter/line", .number = 2 }) == null);
+}
+
+test "repeated printed pages preserve both boundaries and scoped problem identity" {
+    const file = @embedFile("textbook.quilldoc");
+    try t.expectEqualStrings("c245eb43764940f22a611f4ab784593b6f689b9366b68c53e6df4f10073f0b8a", &std.fmt.bytesToHex(q.hash(file), .lower));
+    const page = try lookupFixture(file, .page, .{ .first = "body", .second = "7" }) orelse return error.MissingPage;
+    try t.expectEqual(100, page.len);
+    try t.expectEqual(4, w.read(u32, page));
+    try expectSpan(page[4..], 4, 0, 0xffffffff);
+    try expectSpan(page[28..], 6, 0, 4);
+    try expectSpan(page[52..], 9, 0, 0xffffffff);
+    try expectSpan(page[76..], 6, 4, 8);
+    const problem = try lookupFixture(file, .problem, .{ .first = &fixtureId(4), .second = "1" }) orelse return error.MissingProblem;
+    try t.expectEqual(1, w.read(u32, problem));
+    try t.expectEqualSlices(u8, &fixtureId(6), problem[4..]);
+    try t.expect(try lookupFixture(file, .problem, .{ .first = &fixtureId(9), .second = "1" }) == null);
 }
