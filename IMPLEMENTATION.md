@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-M0 and M1 remain in progress. Linux x86_64 local probes now link PDFium, libzip, libxml2, Xapian, USearch and SymEngine. Verify the hosted container builds and complete native dependency review. M1 has native reader and writer coverage. Next audit remaining registry and resource boundary cases against QUILLDOC §§4–10 before starting M2. Release licensing and cross-target testing remain open. The chronological entries below record earlier checkpoints.
+M0 Linux x86_64 build foundations and M1 native QuillDoc core are implemented and locally tested. M2 is next. Hosted checks passed for 339b50e. Cold verification of the updated EPUB pins is pending. Release approval, full transitive review, broader fuzzing, cross-target parity and representative benchmarks remain open. The chronological entries below record earlier checkpoints.
 
 ## Baseline and dependency order
 
@@ -107,3 +107,7 @@ CI frequency. Keep full pull-request checks and group runs by workflow and ref s
 M1 validation budgets. Charge chunk, node, source, asset, structure edge and old revision lookups to the same per-document reference budget. Grid positions also draw on this budget. A minimal fixture requires exactly 14 lookups. The new tests cover that threshold, zero permitted nodes and zero tree depth. Local Debug passed 40/40. The user requested removal of the LICENSE symlink in ENGINEERING's example tree. LICENSE.md remains the canonical HCL text.
 
 M1 compressed interoperability. Bun 1.4.5 generated a synthetic 8,888-byte textbook with independent Zstandard frames for semantic records, two asset chunks and a revision map. Zig decoded and reconstructed the exact 9,456-byte uncompressed golden file, then validated its own compressed output against the previous revision. The comparison deliberately allows different valid compressed representations. Local runs passed 47/47 Debug with all probes, 41/41 ReleaseSafe for the test step, Bun lint, strict TypeScript, fixture comparisons and the Protobuf test.
+
+M0 and M1 gate review. Both pinned offline builds passed in hosted run 52513829975 for 339b50e. Native probes cover all six selected libraries. M1 includes both directions of the wire, CBOR, semantic, manifest, revision and index codecs, a bounded full validator, and independent valid and malformed fixtures. The remaining cross-target tests and partial access requirements belong to M2. Release gates remain separate from local development. No linked artifacts have been distributed.
+
+M0 dependency refresh. Upstream security fixes motivated new pins for zlib 1.4, libzip 1.12.1 (GHSA-m3wq-j48p-jxwh) and libxml2 2.15.4. Verified archive SHA-256 values, refreshed upstream license texts, disabled extra dependency features and checked linked versions. The OSV OSS-Fuzz entries OSV-2021-777 and OSV-2024-698 still list libxml2 2.15.4. Applicability remains open before production ingestion. This targeted review does not certify the full dependency graph. Local tests passed 49/49 including a DEFLATE round trip, XML parsing and Xapian relink. Bun lint, build and tests and the PDFium-inclusive notice bundle passed. This remains a library integration probe.

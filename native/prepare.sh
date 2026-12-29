@@ -20,10 +20,10 @@ mkdir -p httpz
 tar xf http.tgz -C httpz --strip-components=1
 patch --batch --fuzz=0 -p1 -d httpz < ../native/httpz-shutdown.patch
 fetch cmake.tar.gz 5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz
-fetch zlib.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 https://zlib.net/fossils/zlib-1.3.1.tar.gz
-fetch xml.tar.xz 7ce458a0affeb83f0b55f1f4f9e0e55735dbfc1a9de124ee86fb4a66b597203a https://download.gnome.org/sources/libxml2/2.14/libxml2-2.14.6.tar.xz
-fetch zip.tar.xz 8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097b https://libzip.org/download/libzip-1.11.4.tar.xz
-for archive in cmake.tar.gz zlib.tar.gz xml.tar.xz zip.tar.xz; do tar xf "$archive"; done
+fetch zlib-1.4.tar.gz 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584 https://zlib.net/fossils/zlib-1.4.tar.gz
+fetch libxml2-2.15.4.tar.xz 98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821 https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
+fetch libzip-1.12.1.tar.xz c40062022a1963c80573d48f6070792297cecd7c6bffe3aefcac0d8b9bee8913 https://libzip.org/download/libzip-1.12.1.tar.xz
+for archive in cmake.tar.gz zlib-1.4.tar.gz libxml2-2.15.4.tar.xz libzip-1.12.1.tar.xz; do tar xf "$archive"; done
 fetch utf8proc.tgz 6f4f1b639daa6dca9f80bc5db1233e9cbaa31a67790887106160b33ef743f136 https://codeload.github.com/JuliaStrings/utf8proc/tar.gz/refs/tags/v2.10.0
 ./zig fetch ./utf8proc.tgz
 fetch usearch.tgz 07111141af55649c244c75fab33f0febf6fe6cc4d04a409e006d3d417878fff0 https://codeload.github.com/unum-cloud/usearch/tar.gz/refs/tags/v2.21.0
