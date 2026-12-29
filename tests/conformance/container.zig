@@ -236,3 +236,31 @@ test "chapter with Unicode verse, cross-page segments and structural failures" {
     }
     try t.expectError(error.UnresolvedReference, q.validate.structure(@embedFile("missing.quilldoc"), &scratch, .{}));
 }
+
+test "repeated page labels, split assets, shared instructions, tables and corrections" {
+    var scratch: [131072]u8 = undefined;
+    try q.validate.structure(@embedFile("previous.quilldoc"), &scratch, .{});
+    try q.validate.structure(@embedFile("textbook.quilldoc"), &scratch, .{});
+    try t.expectError(error.Integrity, q.validate.structure(@embedFile("asset.quilldoc"), &scratch, .{}));
+    try t.expectError(error.UnresolvedReference, q.validate.structure(@embedFile("source.quilldoc"), &scratch, .{}));
+    try t.expectError(error.InvalidFormat, q.validate.structure(@embedFile("grid.quilldoc"), &scratch, .{}));
+}
+
+test "revision mappings require exact predecessor and existing old nodes" {
+    var scratch: [262144]u8 = undefined;
+    const prev = @embedFile("previous.quilldoc");
+    const next = @embedFile("textbook.quilldoc");
+    try q.validate.correction(prev, next, &scratch, .{});
+    try t.expectError(error.InvalidFormat, q.validate.correction(golden, next, &scratch, .{}));
+    var file = next[0..next.len].*;
+    const dir = file[@intCast(w.read(u64, file[40..]))..];
+    const map = dir[dir.len - 64 ..];
+    const off: usize = @intCast(w.read(u64, map[8..]));
+    // First map key 1, final byte of the old UUID.
+    file[off + 19] = 99;
+    const len: usize = @intCast(w.read(u64, map[16..]));
+    @memcpy(map[32..64], &q.hash(file[off..][0..len]));
+    @memcpy(file[88..120], &q.hash(dir));
+    try q.validate.structure(&file, &scratch, .{});
+    try t.expectError(error.UnresolvedReference, q.validate.correction(prev, &file, &scratch, .{}));
+}

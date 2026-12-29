@@ -32,6 +32,7 @@ const Chunk = struct {
 };
 
 const Document = struct {
+    header: w.Header,
     alloc: Allocator,
     chunks: std.AutoHashMapUnmanaged(u32, Chunk) = .empty,
     nodes: std.AutoHashMapUnmanaged(q.Id, Node) = .empty,
@@ -289,7 +290,7 @@ const Document = struct {
         while (nodes.next()) |node| if (!node.visited) return bad;
     }
 
-    fn revisions(self: *Document, m: s.Manifest) !void {
+    fn revisions(self: *Document, m: s.Manifest, previous: ?*const Document) !void {
         var old: std.AutoHashMapUnmanaged(q.Id, void) = .empty;
         var maps = m.maps.children();
         while (maps.rest.len > 0) {
@@ -299,6 +300,7 @@ const Document = struct {
             var it = array.children();
             while (it.rest.len > 0) {
                 const revision = try s.Revision.parse(try it.next());
+                if (previous) |prior| if (!prior.nodes.contains(revision.old)) return missing;
                 if ((try old.getOrPut(self.alloc, revision.old)).found_existing) return bad;
                 var ids = revision.replacements.children();
                 while (ids.rest.len > 0) _ = try self.resolve((try ids.next()).body[0..16].*);
@@ -310,15 +312,15 @@ const Document = struct {
 /// Full-buffer structural pass. All temporary Zig allocations are scoped to scratch.
 pub fn structure(file: []const u8, scratch: []u8, limits: Limits) !void {
     var fixed = std.heap.FixedBufferAllocator.init(scratch);
-    check(fixed.allocator(), file, limits) catch |err| switch (err) {
+    checkPair(fixed.allocator(), file, null, limits) catch |err| switch (err) {
         error.OutOfMemory => return error.ResourceLimit,
         else => return err,
     };
 }
 
-fn check(alloc: Allocator, file: []const u8, limits: Limits) !void {
+fn readDocument(alloc: Allocator, file: []const u8, previous: ?*const Document, limits: Limits) !Document {
     const h = try w.verifyLayout(alloc, file, limits.layout);
-    var doc = Document{ .alloc = alloc, .remaining = limits.references, .asset_budget = limits.layout.decoded_bytes };
+    var doc = Document{ .header = h, .alloc = alloc, .remaining = limits.references, .asset_budget = limits.layout.decoded_bytes };
     try doc.load(file, h, limits);
     const raw = try doc.chunk(1, 1, true);
     const item = try c.parse(raw);
@@ -329,10 +331,29 @@ fn check(alloc: Allocator, file: []const u8, limits: Limits) !void {
     for (ids) |id| try doc.sources.put(alloc, id, {});
     for (m.indexes, 1..) |id, k| try doc.index(@enumFromInt(k), id);
     try doc.tree(m.root, limits.tree_depth);
-    try doc.revisions(m);
+    if (previous) |prior| {
+        const expected = m.previous orelse return bad;
+        if (!std.mem.eql(u8, &expected, &prior.header.revision) or !std.mem.eql(u8, &h.document, &prior.header.document)) return bad;
+    }
+    try doc.revisions(m, previous);
     var parts = doc.chunks.valueIterator();
     while (parts.next()) |part| switch (part.entry.kind) {
         1, 2, 3, 6 => if (!part.owned) return bad,
         else => {},
+    };
+    return doc;
+}
+
+fn checkPair(alloc: Allocator, file: []const u8, previous: ?[]const u8, limits: Limits) !void {
+    const prior = if (previous) |bytes| try readDocument(alloc, bytes, null, limits) else null;
+    _ = try readDocument(alloc, file, if (prior) |*doc| doc else null, limits);
+}
+
+/// Both revisions share a scratch budget. Per-document limits apply separately.
+pub fn correction(previous: []const u8, file: []const u8, scratch: []u8, limits: Limits) !void {
+    var fixed = std.heap.FixedBufferAllocator.init(scratch);
+    checkPair(fixed.allocator(), file, previous, limits) catch |err| switch (err) {
+        error.OutOfMemory => return error.ResourceLimit,
+        else => return err,
     };
 }
