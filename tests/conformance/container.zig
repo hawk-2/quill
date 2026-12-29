@@ -534,3 +534,35 @@ test "full validation charges chunk and node lookups to one finite budget" {
     try t.expectError(error.ResourceLimit, q.validate.structure(golden, &scratch, .{ .nodes = 0 }));
     try t.expectError(error.ResourceLimit, q.validate.structure(golden, &scratch, .{ .tree_depth = 0 }));
 }
+
+test "independent Zstandard textbook frames reconstruct the exact canonical raw document" {
+    const file = @embedFile("compressed.quilldoc");
+    const plain = @embedFile("textbook.quilldoc");
+    const prior = @embedFile("previous.quilldoc");
+    const scratch = try t.allocator.alloc(u8, 512 * 1024);
+    defer t.allocator.free(scratch);
+    try t.expectEqualStrings("9d8e8bae2bb41e58aa4fc35545cb1e43b76999121f587890634936183ce6fe27", &std.fmt.bytesToHex(q.hash(file), .lower));
+    try q.validate.correction(prior, file, scratch, .{});
+    const h = try w.verifyLayout(t.allocator, file, .{});
+    const dir = file[@intCast(h.directory_offset)..];
+    var raw_out: [plain.len]u8 = undefined;
+    var encoded_out: [plain.len + 1024]u8 = undefined;
+    var raw_dir: [plain.len]u8 = undefined;
+    var encoded_dir: [plain.len]u8 = undefined;
+    var raw = q.writer.Writer{ .allocator = t.allocator, .output = &raw_out, .directory = &raw_dir, .document = h.document, .revision = h.revision };
+    var encoded = q.writer.Writer{ .allocator = t.allocator, .output = &encoded_out, .directory = &encoded_dir, .document = h.document, .revision = h.revision };
+    var compressed: usize = 0;
+    for (0..dir.len / 64) |i| {
+        const e = try w.Entry.parse(dir[i * 64 ..][0..64]);
+        const bytes = try t.allocator.alloc(u8, @intCast(e.decoded));
+        defer t.allocator.free(bytes);
+        try e.decode(t.allocator, file[@intCast(e.offset)..][0..@intCast(e.stored)], bytes);
+        if (e.codec == 1) compressed += 1;
+        try raw.append(e.id, @enumFromInt(e.kind), .raw, bytes);
+        try encoded.append(e.id, @enumFromInt(e.kind), @enumFromInt(e.codec), bytes);
+    }
+    try t.expectEqual(4, compressed);
+    try t.expectEqualSlices(u8, plain, try raw.finish(scratch, .{}));
+    const rewritten = try encoded.finish(scratch, .{});
+    try q.validate.correction(prior, rewritten, scratch, .{});
+}

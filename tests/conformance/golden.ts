@@ -136,19 +136,22 @@ async function fixture(
           : i < chunks.length - 1 - extra.length
             ? 3
             : (extra[i - (chunks.length - extra.length)] ?? 4);
+    const codec = name === "compressed" && kind >= 4 ? 1 : 0;
+    const stored = codec ? Bun.zstdCompressSync(chunk, { level: 6 }) : chunk;
     directory.push(
       join([
         le(i + 1),
-        le(kind),
+        le(kind, 2),
+        le(codec, 2),
         le(offset, 8),
+        le(stored.length, 8),
         le(chunk.length, 8),
-        le(chunk.length, 8),
-        hash(chunk),
+        hash(stored),
       ]),
     );
-    const pad = Buffer.alloc((8 - (chunk.length % 8)) % 8);
-    body.push(chunk, pad);
-    offset += chunk.length + pad.length;
+    const pad = Buffer.alloc((8 - (stored.length % 8)) % 8);
+    body.push(stored, pad);
+    offset += stored.length + pad.length;
   });
   const dir = join(directory);
   const file = join([
@@ -339,5 +342,13 @@ async function textbook(name: string, previous = false) {
   );
 }
 await textbook("previous", true);
-for (const name of ["textbook", "asset", "source", "grid", "row", "scope"])
+for (const name of [
+  "textbook",
+  "compressed",
+  "asset",
+  "source",
+  "grid",
+  "row",
+  "scope",
+])
   await textbook(name);
