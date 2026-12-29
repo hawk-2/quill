@@ -2,13 +2,7 @@
 set -euo pipefail
 mkdir -p .tools
 cd .tools
-fetch() {
-    if ! echo "$2  $1" | sha256sum --check --status 2>/dev/null; then
-        curl --retry 3 -fsSL "$3" -o "$1.part"
-        echo "$2  $1.part" | sha256sum --check
-        mv "$1.part" "$1"
-    fi
-}
+source ../native/fetch.sh
 fetch zig.tar.xz 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
 fetch bun.tgz 0c72edca57b0cbf0a07a242daf0ea8ea96711827f042b80a1c383ce1cc51c771 https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5.tgz
 fetch protoc 9a757b79f98195a1798e6e5e698360b621121de79a87aac0f7cf4a8a3bd5dfa2 https://repo.maven.apache.org/maven2/com/google/protobuf/protoc/4.32.1/protoc-4.32.1-linux-x86_64.exe

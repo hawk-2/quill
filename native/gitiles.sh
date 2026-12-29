@@ -8,7 +8,7 @@ fetch_tree() (
     tmp=$(mktemp -d)
     mkdir "$tmp/source"
     trap 'rm -rf "$tmp"' EXIT
-    archive="$name.tar.gz"
+    archive=$(tr / - <<<"$name").tar.gz
     if [[ ! -f "$archive" ]]; then
         curl --retry 3 -fsSL "$url" -o "$archive.part"
         mv "$archive.part" "$archive"
