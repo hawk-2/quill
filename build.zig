@@ -89,7 +89,21 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "zip", "xml2", "z" }) |lib| epub.addObjectFile(b.path(b.fmt(".tools/epub/lib/lib{s}.a", .{lib})));
     b.step("epub-test", "Check static EPUB libraries").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = epub })).step);
     const protoc = b.addSystemCommand(&.{ "protoc", "-I", b.pathFromRoot("proto") });
+    const protobuf = b.dependency("protobuf", .{ .target = b.graph.host, .optimize = .Debug });
+    // Upstream v4 registers its plugin artifact twice, making artifact lookup ambiguous.
+    const generator = b.createModule(.{ .root_source_file = protobuf.path("bootstrapped-generator/main.zig"), .target = b.graph.host, .optimize = .Debug });
+    generator.addImport("protobuf", protobuf.module("protobuf"));
+    const plugin = b.addExecutable(.{ .name = "protoc-gen-zig", .root_module = generator });
+    protoc.addPrefixedFileArg("--plugin=protoc-gen-zig=", plugin.getEmittedBin());
+    const bindings = protoc.addPrefixedOutputDirectoryArg("--zig_out=", "bindings");
     const descriptor = protoc.addPrefixedOutputFileArg("--descriptor_set_out=", "quill.pb");
     protoc.addFileArg(b.path("proto/artifact.proto"));
-    b.step("proto", "Generate internal descriptors").dependOn(&b.addInstallFile(descriptor, "proto/quill.pb").step);
+    const contracts = b.createModule(.{ .root_source_file = bindings.path(b, "quill/v1.pb.zig"), .target = target, .optimize = optimize });
+    contracts.addImport("protobuf", b.createModule(.{ .root_source_file = protobuf.path("src/protobuf.zig") }));
+    const interop = b.createModule(.{ .root_source_file = b.path("tests/integration/protobuf.zig"), .target = target, .optimize = optimize });
+    interop.addImport("quill_proto", contracts);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = interop })).step);
+    const generate = b.step("proto", "Generate internal descriptors and Zig bindings");
+    generate.dependOn(&b.addInstallFile(descriptor, "proto/quill.pb").step);
+    generate.dependOn(&b.addInstallDirectory(.{ .source_dir = bindings, .install_dir = .prefix, .install_subdir = "proto" }).step);
 }

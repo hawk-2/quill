@@ -5,8 +5,8 @@ cd .tools
 source ../native/fetch.sh
 fetch zig.tar.xz 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
 fetch bun.tgz 0c72edca57b0cbf0a07a242daf0ea8ea96711827f042b80a1c383ce1cc51c771 https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5.tgz
-fetch protoc 9a757b79f98195a1798e6e5e698360b621121de79a87aac0f7cf4a8a3bd5dfa2 https://repo.maven.apache.org/maven2/com/google/protobuf/protoc/4.32.1/protoc-4.32.1-linux-x86_64.exe
-chmod +x protoc
+fetch protoc.zip e9c129c176bb7df02546c4cd6185126ca53c89e7d2f09511e209319704b5dd7e https://github.com/protocolbuffers/protobuf/releases/download/v32.1/protoc-32.1-linux-x86_64.zip
+unzip -ojq protoc.zip bin/protoc
 tar xf zig.tar.xz
 tar xf bun.tgz
 ln -sf zig-x86_64-linux-0.15.2/zig zig
@@ -36,3 +36,6 @@ fetch symengine.tgz 11c5f64e9eec998152437f288b8429ec001168277d55f3f5f1df78e3cf12
 fetch m4.tar.xz 63aede5c6d33b6d9b13511cd0be2cac046f2e70fd0a07aa9573a04a82783af96 https://ftp.gnu.org/gnu/m4/m4-1.4.19.tar.xz
 fetch gmp.tar.xz a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898 https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz
 for archive in symengine.tgz m4.tar.xz gmp.tar.xz; do tar xf "$archive"; done
+fetch protobuf4.tgz 28d89cd596ece14bd7c001b726ce1f70985670aa6983d2f4f73e90e2f1ad2d4a https://codeload.github.com/Arwalk/zig-protobuf/tar.gz/622e9e84f6df66758718b1196e1ccd6dd45a8930
+./zig fetch ./protoc.zip
+./zig fetch ./protobuf4.tgz

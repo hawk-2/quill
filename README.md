@@ -1,6 +1,6 @@
 # Quill
 
-Initial Linux x86_64 development build. Install Bash, curl, tar (gzip and xz), GNU Make, coreutils and standard Linux development headers. Run from the checkout root.
+Initial Linux x86_64 development build. Install Bash, curl, tar (gzip and xz), GNU Make, unzip, coreutils and standard Linux development headers. Run from the checkout root.
 
 ```sh
 bash native/prepare.sh
@@ -32,3 +32,5 @@ zig build symengine-test
 ```
 
 The PDFium probe is compile-only. The Xapian probe uses local memory and exercises exception handling. SymEngine uses a static GMP build. Both source builds use GNU Make and require Linux build utilities including ar, ranlib, sed, awk and grep.
+
+`zig build proto` generates `zig-out/proto/quill.pb` and `zig-out/proto/quill/v1.pb.zig`. The interop test compares the generated Zig codec with protoc 32.1 using the same binary artifact fixture. When changing the contract preserve compatibility with this fixture.
