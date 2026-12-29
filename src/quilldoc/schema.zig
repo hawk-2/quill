@@ -284,7 +284,7 @@ pub const Manifest = struct {
         it = maps.children();
         while (it.rest.len > 0) _ = try nonzero32(try it.next());
         const lang = try f.text(6);
-        if (lang.len == 0) return bad;
+        try @import("language.zig").check(lang);
         return .{ .title = try f.text(3), .authors = authors, .edition = try f.text(5), .language = lang, .root = try f.id(7), .indexes = indexes, .sources = sources, .rights = try f.text(10), .previous = previous, .maps = maps, .publisher = try f.text(13), .isbn = try f.text(14) };
     }
 };

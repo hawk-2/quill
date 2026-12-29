@@ -28,13 +28,19 @@ test "independent root-only layout and exact field encoding" {
     }
 }
 
-test "all truncations and low-bit mutations outside IDs fail framing or integrity" {
+test "truncations and low-bit mutations obey version and integrity rules" {
     var file = golden[0..golden.len].*;
     for (0..file.len) |i| {
         try t.expectError(error.InvalidFormat, w.verifyLayout(t.allocator, file[0..i], .{}));
         // UUIDs are checked against the manifest in the schema layer.
         if (i >= 56 and i < 88) continue;
         file[i] ^= 1;
+        if (i == 10 or i == 11) {
+            const header = try w.verifyLayout(t.allocator, &file, .{});
+            try t.expectEqual(@as(u16, if (i == 10) 1 else 256), header.minor);
+            file[i] ^= 1;
+            continue;
+        }
         if (w.verifyLayout(t.allocator, &file, .{})) |_| return error.AcceptedMutation else |err| switch (err) {
             error.InvalidFormat, error.Integrity, error.Unsupported => {},
             else => return err,
@@ -263,4 +269,29 @@ test "revision mappings require exact predecessor and existing old nodes" {
     @memcpy(file[88..120], &q.hash(dir));
     try q.validate.structure(&file, &scratch, .{});
     try t.expectError(error.UnresolvedReference, q.validate.correction(prev, &file, &scratch, .{}));
+}
+
+test "later minor header extension is skipped only with supported requirements" {
+    var file: [golden.len + 8]u8 = undefined;
+    @memcpy(file[0..128], golden[0..128]);
+    @memset(file[128..136], 0xe1);
+    @memcpy(file[136..], golden[128..]);
+    w.put(u16, file[10..], 1);
+    w.put(u32, file[12..], 136);
+    w.put(u64, file[24..], 1);
+    w.put(u64, file[32..], file.len);
+    w.put(u64, file[40..], file.len - 768);
+    const dir = file[file.len - 768 ..];
+    for (0..12) |i| {
+        const pos = dir[64 * i + 8 ..];
+        w.put(u64, pos, w.read(u64, pos) + 8);
+    }
+    @memcpy(file[88..120], &q.hash(dir));
+    var scratch: [32768]u8 = undefined;
+    try q.validate.structure(&file, &scratch, .{});
+    file[16] = 1;
+    try t.expectError(error.Unsupported, q.validate.structure(&file, &scratch, .{}));
+    file[16] = 0;
+    w.put(u32, file[12..], 137);
+    try t.expectError(error.InvalidFormat, q.validate.structure(&file, &scratch, .{}));
 }

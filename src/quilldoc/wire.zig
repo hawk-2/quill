@@ -16,6 +16,8 @@ pub fn put(comptime T: type, b: []u8, n: T) void {
 }
 
 pub const Header = struct {
+    minor: u16 = 0,
+    length: u32 = 128,
     document: q.Id,
     revision: q.Id,
     directory_hash: q.Hash,
@@ -24,17 +26,20 @@ pub const Header = struct {
 
     pub fn parse(b: []const u8, actual: u64, limits: Limits) !Header {
         if (b.len < 128 or !mem.eql(u8, b[0..8], "QUILLDOC")) return error.InvalidFormat;
-        if (read(u16, b[8..]) != 1 or read(u16, b[10..]) != 0 or read(u64, b[16..]) != 0) return error.Unsupported;
-        if (read(u32, b[12..]) != 128 or read(u64, b[24..]) != 0 or read(u64, b[120..]) != 0) return error.InvalidFormat;
+        if (read(u16, b[8..]) != 1 or read(u64, b[16..]) != 0) return error.Unsupported;
+        const minor = read(u16, b[10..]);
+        const length = read(u32, b[12..]);
+        if (length < 128 or (minor == 0 and (length != 128 or read(u64, b[24..]) != 0)) or read(u64, b[120..]) != 0) return error.InvalidFormat;
         const off = read(u64, b[40..]);
         const len = read(u64, b[48..]);
-        if (read(u64, b[32..]) != actual or off < 128 or off % 8 != 0 or off > actual or len != actual - off or len == 0 or len % 64 != 0) return error.InvalidFormat;
+        if (read(u64, b[32..]) != actual or off < length or off % 8 != 0 or off > actual or len != actual - off or len == 0 or len % 64 != 0) return error.InvalidFormat;
         if (actual > limits.file_bytes or len / 64 > limits.entries) return error.ResourceLimit;
         if (!q.validId(b[56..72].*) or !q.validId(b[72..88].*)) return error.InvalidFormat;
-        return .{ .document = b[56..72].*, .revision = b[72..88].*, .directory_hash = b[88..120].*, .directory_offset = off, .size = actual };
+        return .{ .minor = minor, .length = length, .document = b[56..72].*, .revision = b[72..88].*, .directory_hash = b[88..120].*, .directory_offset = off, .size = actual };
     }
 
     pub fn write(h: Header, b: *[128]u8) !void {
+        if (h.minor != 0 or h.length != 128) return error.Unsupported;
         if (h.directory_offset > h.size) return error.InvalidFormat;
         @memset(b, 0);
         @memcpy(b[0..8], "QUILLDOC");
@@ -132,7 +137,7 @@ pub fn verifyLayout(allocator: mem.Allocator, file: []const u8, limits: Limits) 
     }
     // Physical order is independent of chunk ID. Reject overlap before hashing ranges.
     mem.sortUnstable(Range, ranges, {}, Range.before);
-    var end: usize = 128;
+    var end: usize = h.length;
     for (ranges) |r| {
         if (r.start < end or r.start - end >= 8 or !mem.allEqual(u8, file[end..r.start], 0)) return error.InvalidFormat;
         end = r.end;

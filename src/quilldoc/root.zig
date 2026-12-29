@@ -23,6 +23,7 @@ pub fn validId(id: Id) bool {
 
 test {
     _ = cbor;
+    _ = @import("language.zig");
     _ = schema;
     _ = index;
     _ = wire;
