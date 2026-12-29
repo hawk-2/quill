@@ -238,7 +238,10 @@ async function textbook(name: string, previous = false) {
     );
   } else {
     nodes[0]![2].push(21);
-    nodes.push([21, 8, [], "start end"]);
+    if (name === "row")
+      nodes.push([21, 24, [22], ""], [22, 8, [], "bad child"]);
+    else if (name === "scope") nodes.push([21, 1, [], ""]);
+    else nodes.push([21, 8, [], "start end"]);
   }
   const records: Buffer[] = [];
   const entries: [number, Buffer, Buffer][] = [];
@@ -269,7 +272,7 @@ async function textbook(name: string, previous = false) {
       join([str("body"), str("7"), le(0)]),
       list(span(4), span(6, 0, 4), span(9), span(6, 4, 8)),
     ],
-    [3, join([id(4), str("1"), le(0)]), list(id(6))],
+    [3, join([id(name === "scope" ? 21 : 4), str("1"), le(0)]), list(id(6))],
     [6, join([digest, le(0)]), list(le(data + 1))],
     [6, join([digest, le(1)]), list(le(data + 2))],
     [
@@ -336,5 +339,5 @@ async function textbook(name: string, previous = false) {
   );
 }
 await textbook("previous", true);
-for (const name of ["textbook", "asset", "source", "grid"])
+for (const name of ["textbook", "asset", "source", "grid", "row", "scope"])
   await textbook(name);

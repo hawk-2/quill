@@ -21,6 +21,7 @@ const Node = struct {
     record: s.Record,
     chunk: u32,
     offset: usize,
+    is_root: bool = false,
     indexed: bool = false,
     visited: bool = false,
     boundary: bool = false,
@@ -103,7 +104,8 @@ const Document = struct {
         if (kind == .provenance or kind == .problem) {
             const scope = try self.resolve(key.first[0..16].*);
             if (kind == .problem) switch (scope.record.kind) {
-                .document, .section, .exercise_set, .page_boundary => {},
+                .document => if (!scope.is_root) return bad,
+                .section, .exercise_set, .page_boundary => {},
                 else => return bad,
             };
         }
@@ -276,6 +278,7 @@ const Document = struct {
             const node = try self.resolve(id);
             if (!node.indexed or node.visited) return bad;
             if (n == 0 and node.record.kind != .document) return bad;
+            if (n > 0 and stack[n - 1].node.record.kind == .table_row and node.record.kind != .table_cell) return bad;
             if (node.record.kind == .page_boundary and !node.boundary) return bad;
             try self.references(node.record);
             if (node.record.kind == .table) try self.table(node.record);
@@ -347,6 +350,7 @@ fn readDocument(alloc: Allocator, file: []const u8, previous: ?*const Document, 
     const sources = try f.get(9, .array);
     const ids = try alloc.alloc(u32, @intCast(sources.n));
     const m = try s.Manifest.parse(raw, h, ids);
+    (try doc.resolve(m.root)).is_root = true;
     for (ids) |id| try doc.sources.put(alloc, id, {});
     for (m.indexes, 1..) |id, k| try doc.index(@enumFromInt(k), id);
     try doc.tree(m.root, limits.tree_depth);

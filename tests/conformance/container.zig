@@ -228,6 +228,8 @@ test "repeated page labels, split assets, shared instructions, tables and correc
     try t.expectError(error.Integrity, q.validate.structure(@embedFile("asset.quilldoc"), &scratch, .{}));
     try t.expectError(error.UnresolvedReference, q.validate.structure(@embedFile("source.quilldoc"), &scratch, .{}));
     try t.expectError(error.InvalidFormat, q.validate.structure(@embedFile("grid.quilldoc"), &scratch, .{}));
+    try t.expectError(error.InvalidFormat, q.validate.structure(@embedFile("row.quilldoc"), &scratch, .{}));
+    try t.expectError(error.InvalidFormat, q.validate.structure(@embedFile("scope.quilldoc"), &scratch, .{}));
 }
 
 test "revision mappings require exact predecessor and existing old nodes" {
