@@ -14,6 +14,7 @@ pub const Limits = struct {
     run_depth: usize = 256,
     references: usize = 1000000,
     tree_depth: usize = 4096,
+    semantic_scan_bytes: u64 = 1 << 30,
 };
 
 const Node = struct {
@@ -23,6 +24,8 @@ const Node = struct {
     indexed: bool = false,
     visited: bool = false,
     boundary: bool = false,
+    last_split: u32 = 0,
+    merge_count: u2 = 0,
 };
 
 const Chunk = struct {
@@ -42,6 +45,7 @@ const Document = struct {
     edges: std.AutoHashMapUnmanaged(Edge, q.Id) = .empty,
     remaining: usize,
     asset_budget: u64,
+    scan_budget: u64,
     const Edge = struct { parent: q.Id, ordinal: u32 };
 
     fn resolve(self: *Document, id: q.Id) !*Node {
@@ -117,7 +121,7 @@ const Document = struct {
                 .problem => {
                     const node = try self.resolve(b[0..16].*);
                     if (node.record.kind != .problem and node.record.kind != .subproblem) return bad;
-                    const fields = try fieldsOf(node.record);
+                    const fields = try self.fieldsOf(node.record);
                     if (!std.mem.eql(u8, key.second, try fields.text(3))) return bad;
                 },
                 .page, .passage => {
@@ -129,7 +133,7 @@ const Document = struct {
                     if (kind == .page) {
                         if (first and (!whole or node.record.kind != .page_boundary)) return bad;
                         if (node.record.kind == .page_boundary) {
-                            const fields = try fieldsOf(node.record);
+                            const fields = try self.fieldsOf(node.record);
                             if (!whole or !std.mem.eql(u8, key.first, try fields.text(16)) or !std.mem.eql(u8, key.second, try fields.text(17))) return bad;
                             node.boundary = true;
                         }
@@ -192,12 +196,14 @@ const Document = struct {
         if (kind == .asset and prev != null) try self.sealAsset(prev.?, &hasher);
     }
 
-    fn fieldsOf(r: s.Record) !s.Fields {
+    fn fieldsOf(self: *Document, r: s.Record) !s.Fields {
+        if (r.payload.len > self.scan_budget) return error.ResourceLimit;
+        self.scan_budget -= r.payload.len;
         return s.Fields.parse(try c.parse(r.payload), 0x7fffe);
     }
 
     fn references(self: *Document, r: s.Record) !void {
-        const f = try fieldsOf(r);
+        const f = try self.fieldsOf(r);
         if (f.slots[5]) |refs| {
             var it = refs.children();
             while (it.rest.len > 0) _ = try self.resolve((try it.next()).body[0..16].*);
@@ -225,7 +231,7 @@ const Document = struct {
     }
 
     fn table(self: *Document, r: s.Record) !void {
-        const f = try fieldsOf(r);
+        const f = try self.fieldsOf(r);
         const cols = try f.number(16);
         const height = r.children.n;
         if (cols > self.remaining or (cols != 0 and height > self.remaining / cols)) return error.ResourceLimit;
@@ -243,7 +249,7 @@ const Document = struct {
             while (cells.rest.len != 0) {
                 const cell = (try self.resolve((try cells.next()).body[0..16].*)).record;
                 if (cell.kind != .table_cell) return bad;
-                const spans = try fieldsOf(cell);
+                const spans = try self.fieldsOf(cell);
                 const width = try spans.number(16);
                 const span = try spans.number(17);
                 while (x < cols and until[x] > y) x += 1;
@@ -303,9 +309,22 @@ const Document = struct {
                 if (previous) |prior| if (!prior.nodes.contains(revision.old)) return missing;
                 if ((try old.getOrPut(self.alloc, revision.old)).found_existing) return bad;
                 var ids = revision.replacements.children();
-                while (ids.rest.len > 0) _ = try self.resolve((try ids.next()).body[0..16].*);
+                while (ids.rest.len > 0) {
+                    const target = (try ids.next()).body[0..16].*;
+                    const node = try self.resolve(target);
+                    switch (revision.kind) {
+                        .merged => node.merge_count +|= 1,
+                        .split => {
+                            if (node.last_split == old.count()) return bad;
+                            node.last_split = old.count();
+                        },
+                        else => {},
+                    }
+                }
             }
         }
+        var nodes = self.nodes.valueIterator();
+        while (nodes.next()) |node| if (node.merge_count == 1) return bad;
     }
 };
 
@@ -320,7 +339,7 @@ pub fn structure(file: []const u8, scratch: []u8, limits: Limits) !void {
 
 fn readDocument(alloc: Allocator, file: []const u8, previous: ?*const Document, limits: Limits) !Document {
     const h = try w.verifyLayout(alloc, file, limits.layout);
-    var doc = Document{ .header = h, .alloc = alloc, .remaining = limits.references, .asset_budget = limits.layout.decoded_bytes };
+    var doc = Document{ .header = h, .alloc = alloc, .remaining = limits.references, .asset_budget = limits.layout.decoded_bytes, .scan_budget = limits.semantic_scan_bytes };
     try doc.load(file, h, limits);
     const raw = try doc.chunk(1, 1, true);
     const item = try c.parse(raw);

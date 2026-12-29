@@ -284,6 +284,7 @@ pub const Manifest = struct {
         for (ids, 0..) |id, i| if (i > 0 and ids[i - 1] == id) return bad;
         const prev = f.slots[11] orelse return bad;
         const previous = if (prev.kind == .simple and prev.n == 22) null else try f.id(11);
+        if (previous) |prior| if (std.mem.eql(u8, &prior, &revision)) return bad;
         const maps = try f.get(12, .array);
         if (previous == null and maps.n != 0) return bad;
         it = maps.children();

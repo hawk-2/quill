@@ -310,3 +310,70 @@ test "finalization checks graph and source identity before returning a document"
     try q.writer.manifest(&writer, m);
     try t.expectError(error.UnresolvedReference, writer.finish(&scratch, .{}));
 }
+
+test "repeated split targets and a one-sided merge are invalid" {
+    const next = @embedFile("textbook.quilldoc");
+    var scratch: [131072]u8 = undefined;
+    for ([_]usize{ 55, 97 }, [_]u8{ 7, 1 }) |pos, value| {
+        var file = next[0..next.len].*;
+        const dir = file[@intCast(w.read(u64, file[40..]))..];
+        const entry = dir[dir.len - 64 ..];
+        const offset: usize = @intCast(w.read(u64, entry[8..]));
+        const map = file[offset..][0..@intCast(w.read(u64, entry[16..]))];
+        try t.expectEqual(@as(u8, if (pos == 55) 8 else 3), map[pos]);
+        map[pos] = value;
+        @memcpy(entry[32..64], &q.hash(map));
+        @memcpy(file[88..120], &q.hash(dir));
+        try t.expectError(error.InvalidFormat, q.validate.structure(&file, &scratch, .{}));
+    }
+    try t.expectError(error.ResourceLimit, q.validate.structure(next, &scratch, .{ .semantic_scan_bytes = 1 }));
+}
+
+test "seeded mutation fuzzing reaches chunk parsers through valid hashes" {
+    const input = @embedFile("textbook.quilldoc");
+    const dir_off: usize = @intCast(w.read(u64, input[40..]));
+    const count = (input.len - dir_off) / 64;
+    var file: [input.len]u8 = undefined;
+    var scratch: [131072]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(0x5155494c4c);
+    const random = prng.random();
+    var rejected: usize = 0;
+    for (0..512) |i| {
+        @memcpy(&file, input);
+        const dir = file[dir_off..];
+        const entry = dir[(i % count) * 64 ..][0..64];
+        const start: usize = @intCast(w.read(u64, entry[8..]));
+        const len: usize = @intCast(w.read(u64, entry[16..]));
+        const payload = file[start..][0..len];
+        for (0..random.intRangeAtMost(u8, 1, 4)) |_| {
+            const pos = random.uintLessThan(usize, len);
+            payload[pos] ^= @as(u8, 1) << random.int(u3);
+        }
+        @memcpy(entry[32..64], &q.hash(payload));
+        @memcpy(file[88..120], &q.hash(dir));
+        q.validate.structure(&file, &scratch, .{}) catch |err| switch (err) {
+            error.InvalidFormat, error.Integrity, error.Unsupported, error.UnresolvedReference, error.ResourceLimit => rejected += 1,
+            else => return err,
+        };
+    }
+    try t.expect(rejected != 0);
+}
+
+test "mutated Zstandard frames respect output bounds" {
+    var buf: [256]u8 = undefined;
+    const frame = try q.frame.encode(t.allocator, try chunk(12, 4), &buf);
+    var out: [31]u8 = @splat(0xaa);
+    for (0..frame.len) |i| {
+        for (0..8) |bit| {
+            const mask = @as(u8, 1) << @intCast(bit);
+            buf[i] ^= mask;
+            q.frame.decode(t.allocator, frame, out[1..30]) catch |err| switch (err) {
+                error.InvalidFormat => {},
+                else => return err,
+            };
+            buf[i] ^= mask;
+            try t.expectEqual(0xaa, out[0]);
+            try t.expectEqual(0xaa, out[30]);
+        }
+    }
+}
