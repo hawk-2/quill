@@ -95,3 +95,5 @@ Local regression after reapplying the httpz patch from the pinned archive passed
 Hosted CI run 52464847965 passed both Linux and PDFium jobs for 6e4121b, including dependency preparation and the patched httpz lifecycle checks.
 
 M1 codec limits. Full validation now checks Zstandard frame bounds, declared output size and window before allocating the output. The layout pass verifies all stored hashes first. Added zero-budget checks at 4 MiB and the next larger window, decoded and stored ceilings for every chunk type, and an optional extension whose bytes remain integrity checked. Unknown codecs cannot satisfy required semantic references. Debug passed 37/37.
+
+M1 lookup normalization. Applied the index S encoding constraints to fields used as lookup labels (problem and subproblem labels, page namespace and printed label). Ordinary projection text remains byte-exact. Tests cover composed and decomposed UTF-8 and the 4096-byte ceiling. After clearing stale Zig cache metadata, the clean local Debug build passed 38/38. The previous codec checkpoint also passed 37/37 ReleaseSafe.

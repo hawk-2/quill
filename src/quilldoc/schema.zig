@@ -129,7 +129,9 @@ pub const Record = struct {
         const children = try f.get(1, .array);
         try byteList(children, 16);
         const text = try f.text(2);
-        if (f.slots[3] != null or kind == .problem or kind == .subproblem) _ = try f.text(3);
+        if (kind == .problem or kind == .subproblem) {
+            try q.index.checkLabel(try f.text(3));
+        } else if (f.slots[3] != null) _ = try f.text(3);
         if (f.slots[4] != null) _ = try f.text(4);
         if (f.slots[5]) |refs| try byteList(refs, 16);
         if (f.slots[6]) |refs| try byteList(refs, 32);
@@ -147,8 +149,8 @@ pub const Record = struct {
             .cross_reference => _ = try f.id(16),
             .page_boundary => {
                 if (text.len != 0 or children.n != 0) return bad;
-                _ = try f.text(16);
-                _ = try f.text(17);
+                try q.index.checkLabel(try f.text(16));
+                try q.index.checkLabel(try f.text(17));
                 _ = try f.number(18);
             },
             else => {},
@@ -294,3 +296,20 @@ pub const Manifest = struct {
         return .{ .title = try f.text(3), .authors = authors, .edition = try f.text(5), .language = lang, .root = try f.id(7), .indexes = indexes, .sources = sources, .rights = try f.text(10), .previous = previous, .maps = maps, .publisher = try f.text(13), .isbn = try f.text(14) };
     }
 };
+
+test "lookup labels require NFC while projection preserves original UTF-8 bytes" {
+    const t = std.testing;
+    const id = q.Id{ 0, 0, 0, 0, 0, 0, 112, 0, 128, 0, 0, 0, 0, 0, 0, 1 };
+    var buf: [128]u8 = undefined;
+    const decomposed = "e\u{301}";
+    const base = "\xa4\x01\x80\x02\x63" ++ decomposed ++ "\x03";
+    const good = base ++ "\x62é\x10\x80";
+    const record = try Record.parse(try writeRecord(&buf, id, .problem, good, &.{}), &.{});
+    try t.expectEqualStrings(decomposed, record.text);
+    try t.expectError(bad, writeRecord(&buf, id, .problem, base ++ "\x63" ++ decomposed ++ "\x10\x80", &.{}));
+    const page = "\xa5\x01\x80\x02\x60\x10\x61a\x11";
+    try t.expectError(bad, writeRecord(&buf, id, .page_boundary, page ++ "\x63" ++ decomposed ++ "\x12\x00", &.{}));
+    _ = try writeRecord(&buf, id, .page_boundary, page ++ "\x62é\x12\x00", &.{});
+    try q.index.checkLabel("a" ** 4096);
+    try t.expectError(bad, q.index.checkLabel("a" ** 4097));
+}

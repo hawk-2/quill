@@ -25,17 +25,16 @@ const Cursor = struct {
     }
     fn label(self: *Cursor) ![]const u8 {
         const len = try self.number();
-        if (len > 4096) return bad;
         const s = try self.take(len);
-        for (s) |byte| {
-            if (byte >= 128) {
-                try checkNfc(s);
-                break;
-            }
-        }
+        try checkLabel(s);
         return s;
     }
 };
+
+pub fn checkLabel(s: []const u8) !void {
+    if (s.len > 4096) return bad;
+    for (s) |byte| if (byte >= 128) return checkNfc(s);
+}
 
 fn checkNfc(s: []const u8) !void {
     var scratch: [4096 * 4 + 1]i32 = undefined;
