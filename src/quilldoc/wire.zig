@@ -94,12 +94,12 @@ pub const Entry = struct {
         @memcpy(b[32..64], &e.digest);
     }
 
-    pub fn decode(e: Entry, src: []const u8, out: []u8) !void {
+    pub fn decode(e: Entry, alloc: mem.Allocator, src: []const u8, out: []u8) !void {
         try e.check();
         if (e.kind < 1 or e.kind > 6 or e.codec > 1) return error.Unsupported;
         if (src.len != e.stored or out.len != e.decoded) return error.InvalidFormat;
         if (!mem.eql(u8, &e.digest, &q.hash(src))) return error.Integrity;
-        if (e.codec == 0) @memcpy(out, src) else try q.frame.decode(src, out);
+        if (e.codec == 0) @memcpy(out, src) else try q.frame.decode(alloc, src, out);
     }
 };
 

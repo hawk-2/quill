@@ -68,7 +68,7 @@ const Document = struct {
             const stored = file[@intCast(e.offset)..][0..@intCast(e.stored)];
             const b = if (e.codec == 0) stored else blk: {
                 const buf = try self.alloc.alloc(u8, @intCast(e.decoded));
-                try e.decode(stored, buf);
+                try e.decode(self.alloc, stored, buf);
                 break :blk buf;
             };
             try self.chunks.put(self.alloc, e.id, .{ .entry = e, .payload = b });

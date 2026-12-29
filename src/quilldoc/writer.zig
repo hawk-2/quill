@@ -8,6 +8,7 @@ pub const Codec = enum(u8) { raw, zstd };
 /// Only finish returns a framed file. Graph validation is a separate operation.
 pub const Writer = struct {
     output: []u8,
+    allocator: std.mem.Allocator,
     directory: []u8,
     document: q.Id,
     revision: q.Id,
@@ -27,7 +28,7 @@ pub const Writer = struct {
                 @memcpy(dst[0..bytes.len], bytes);
                 break :blk dst[0..bytes.len];
             },
-            .zstd => try q.frame.encode(bytes, dst),
+            .zstd => try q.frame.encode(self.allocator, bytes, dst),
         };
         const padding = (8 - stored.len % 8) % 8;
         if (padding > dst.len - stored.len) return error.ResourceLimit;

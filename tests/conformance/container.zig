@@ -24,7 +24,7 @@ test "independent root-only layout and exact field encoding" {
         try t.expectEqualSlices(u8, bytes, &encoded);
         const start: usize = @intCast(e.offset);
         const end = start + @as(usize, @intCast(e.stored));
-        try e.decode(golden[start..end], buf[0..@intCast(e.decoded)]);
+        try e.decode(t.allocator, golden[start..end], buf[0..@intCast(e.decoded)]);
     }
 }
 
@@ -113,7 +113,7 @@ test "reconstruct all minimal chunks and compare every byte" {
     var out: [golden.len]u8 = undefined;
     @memset(&out, 0xaa);
     var dir: [768]u8 = undefined;
-    var writer = q.writer.Writer{ .output = &out, .directory = &dir, .document = h.document, .revision = h.revision };
+    var writer = q.writer.Writer{ .allocator = t.allocator, .output = &out, .directory = &dir, .document = h.document, .revision = h.revision };
     var buf: [256]u8 = undefined;
     var enc = q.cbor.Encoder{ .dst = &buf };
     try enc.head(.map, 14);
@@ -161,17 +161,17 @@ test "compressed bytes are checked before decompression" {
     var out: [2048]u8 = undefined;
     var dir: [128]u8 = undefined;
     const h = try w.Header.parse(golden, golden.len, .{});
-    var writer = q.writer.Writer{ .output = &out, .directory = &dir, .document = h.document, .revision = h.revision };
+    var writer = q.writer.Writer{ .allocator = t.allocator, .output = &out, .directory = &dir, .document = h.document, .revision = h.revision };
     try writer.append(1, .manifest, .raw, try chunk(1, 1));
     try writer.append(12, .semantic, .zstd, try chunk(12, 4));
     _ = try w.verifyLayout(t.allocator, try writer.finish(), .{});
     const e = try w.Entry.parse(dir[64..128]);
     var buf: [29]u8 = undefined;
     const stored = out[@intCast(e.offset)..][0..@intCast(e.stored)];
-    try e.decode(stored, &buf);
+    try e.decode(t.allocator, stored, &buf);
     try t.expectEqualSlices(u8, try chunk(12, 4), &buf);
     stored[0] ^= 1;
-    try t.expectError(error.Integrity, e.decode(stored, &buf));
+    try t.expectError(error.Integrity, e.decode(t.allocator, stored, &buf));
 }
 
 test "validate entire minimal structure under bounded scratch" {
@@ -217,8 +217,8 @@ fn fuzzOne(_: void, bytes: []const u8) !void {
         error.InvalidFormat, error.ResourceLimit => null,
     };
     var out: [29]u8 = undefined;
-    q.frame.decode(bytes, &out) catch |err| switch (err) {
-        error.InvalidFormat => {},
+    q.frame.decode(t.allocator, bytes, &out) catch |err| switch (err) {
+        error.InvalidFormat, error.ResourceLimit => {},
     };
 }
 
