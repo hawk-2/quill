@@ -1,0 +1,195 @@
+const std = @import("std");
+const q = @import("root.zig");
+const ix = q.index;
+const w = q.wire;
+const s = q.schema;
+const bad = error.InvalidFormat;
+const limit = error.ResourceLimit;
+const missing = error.UnresolvedReference;
+
+pub const Span = struct {
+    record: s.Record,
+    start: u32,
+    end: u32,
+
+    pub fn text(self: Span) []const u8 {
+        return if (self.end == 0xffffffff) self.record.text else self.record.text[self.start..self.end];
+    }
+};
+
+/// One bounded lookup session. All record and span views borrow arena. Reclaim
+/// the entire arena at once after dropping the session and its results. Scratch
+/// is reused for each range request and must be separate from arena and cache.
+pub const Query = struct {
+    reader: *q.reader.Reader,
+    fixed: std.heap.FixedBufferAllocator,
+    scratch: []u8,
+    remaining: usize,
+    scan_budget: u64,
+    manifest: s.Manifest = undefined,
+    chunks: std.AutoHashMapUnmanaged(u32, []const u8) = .empty,
+    roots: [8]?ix.Root = @splat(null),
+    run_ends: []u32 = &.{},
+
+    pub fn init(reader: *q.reader.Reader, arena: []u8, scratch: []u8, limits: q.validate.Limits) !Query {
+        var self = Query{ .reader = reader, .fixed = std.heap.FixedBufferAllocator.init(arena), .scratch = scratch, .remaining = limits.references, .scan_budget = limits.semantic_scan_bytes };
+        const raw = try self.chunk(1, .manifest);
+        const ids = self.fixed.allocator().alloc(u32, raw.len / 32) catch return limit;
+        self.manifest = try s.Manifest.parse(raw, reader.header, ids);
+        self.fixed.allocator().free(ids);
+        self.run_ends = self.fixed.allocator().alloc(u32, limits.run_depth) catch return limit;
+        return self;
+    }
+
+    fn chunk(self: *Query, id: u32, kind: q.writer.Kind) ![]const u8 {
+        if (self.remaining == 0) return limit;
+        self.remaining -= 1;
+        const entry = try self.reader.entry(id);
+        if (entry.kind != @intFromEnum(kind)) return missing;
+        if (self.chunks.get(id)) |bytes| return bytes;
+        const alloc = self.fixed.allocator();
+        const buf = alloc.alloc(u8, @intCast(entry.decoded)) catch return limit;
+        const bytes = try self.reader.read(id, kind, buf, self.scratch);
+        self.chunks.put(alloc, id, bytes) catch return limit;
+        return bytes;
+    }
+
+    fn root(self: *Query, kind: ix.Kind) !ix.Root {
+        const i = @intFromEnum(kind) - 1;
+        if (self.roots[i]) |r| return r;
+        const data = try self.chunk(self.manifest.indexes[i], .index_root);
+        if (data.len < 8) return bad;
+        const count = w.read(u32, data[4..]);
+        if (count > (data.len - 8) / 8 or count > self.reader.directory.len / 64) return bad;
+        const desc = self.fixed.allocator().alloc(ix.Descriptor, count) catch return limit;
+        const r = try ix.Root.parse(kind, data, desc);
+        self.roots[i] = r;
+        return r;
+    }
+
+    fn absent(kind: ix.Kind, target: ix.Key, next: ix.Key) !?[]const u8 {
+        // If a later segment exists, the missing segment is a malformed gap.
+        if (kind != .node and std.mem.eql(u8, target.first, next.first) and std.mem.eql(u8, target.second, next.second)) return bad;
+        return null;
+    }
+
+    fn lookup(self: *Query, kind: ix.Kind, key: ix.Key) !?[]const u8 {
+        const r = try self.root(kind);
+        if (r.descriptors.len == 0) return null;
+        const i = try r.selectIndex(key) orelse return absent(kind, key, try ix.Key.parse(kind, r.descriptors[0].fence));
+        const d = r.descriptors[i];
+        const page_data = try self.chunk(d.chunk, .index_page);
+        if (page_data.len > self.scan_budget) return limit;
+        self.scan_budget -= page_data.len;
+        const index_page = try ix.Page.parse(kind, page_data, d.fence);
+        if (i + 1 < r.descriptors.len) {
+            const last = try ix.Key.parse(kind, index_page.at(index_page.count - 1).?.key);
+            const next = try ix.Key.parse(kind, r.descriptors[i + 1].fence);
+            if (last.order(next) != .lt) return bad;
+        }
+        if (try index_page.lowerBound(key)) |pair| {
+            const found = try ix.Key.parse(kind, pair.key);
+            if (found.order(key) == .eq) return pair.value;
+            return absent(kind, key, found);
+        }
+        if (i + 1 == r.descriptors.len) return null;
+        return absent(kind, key, try ix.Key.parse(kind, r.descriptors[i + 1].fence));
+    }
+
+    pub fn node(self: *Query, id: q.Id) !s.Record {
+        if (!q.validId(id)) return bad;
+        const v = try self.lookup(.node, .{ .first = &id }) orelse return missing;
+        const data = try self.chunk(w.read(u32, v), .semantic);
+        const offset = w.read(u32, v[4..]);
+        const len = w.read(u32, v[8..]);
+        if (offset > data.len or len > data.len - offset) return bad;
+        if (offset + len > self.scan_budget) return limit;
+        self.scan_budget -= offset + len;
+        // Never allow an index to point inside another record's payload.
+        var pos: usize = 0;
+        while (pos < offset) {
+            if (offset - pos < 25) return bad;
+            const size = w.read(u32, data[pos..]);
+            if (size < 25 or size > offset - pos) return bad;
+            pos += size;
+        }
+        const record = try s.Record.parse(data[offset..][0..len], self.run_ends);
+        if (!std.mem.eql(u8, &id, &record.id)) return bad;
+        return record;
+    }
+
+    pub fn page(self: *Query, namespace: []const u8, label: []const u8) ![]const Span {
+        try ix.checkLabel(namespace);
+        try ix.checkLabel(label);
+        return self.spans(.page, .{ .first = namespace, .second = label });
+    }
+
+    pub fn passage(self: *Query, path: []const u8) ![]const Span {
+        try ix.checkLabel(path);
+        try ix.checkPath(path);
+        return self.spans(.passage, .{ .first = path });
+    }
+
+    fn spans(self: *Query, kind: ix.Kind, target: ix.Key) ![]const Span {
+        var result: std.ArrayList(Span) = .empty;
+        var key = target;
+        while (try self.lookup(kind, key)) |v| : (key.number += 1) {
+            var it = std.mem.window(u8, v[4..], 24, 24);
+            while (it.next()) |bytes| {
+                const record = try self.node(bytes[0..16].*);
+                const start = w.read(u32, bytes[16..]);
+                const end = w.read(u32, bytes[20..]);
+                if (end != 0xffffffff and (!s.boundary(record.text, start) or !s.boundary(record.text, end))) return bad;
+                if (kind == .page) {
+                    if (result.items.len == 0 and record.kind != .page_boundary) return bad;
+                    if (record.kind == .page_boundary) {
+                        const fields = try s.Fields.parse(try q.cbor.parse(record.payload), 0x7fffe);
+                        if (end != 0xffffffff or !std.mem.eql(u8, key.first, try fields.text(16)) or !std.mem.eql(u8, key.second, try fields.text(17))) return bad;
+                    }
+                }
+                result.append(self.fixed.allocator(), .{ .record = record, .start = start, .end = end }) catch return limit;
+            }
+        }
+        return result.items;
+    }
+
+    pub fn problems(self: *Query, scope: q.Id, label: []const u8) ![]const s.Record {
+        try ix.checkLabel(label);
+        switch ((try self.node(scope)).kind) {
+            .document => if (!std.mem.eql(u8, &scope, &self.manifest.root)) return bad,
+            .section, .exercise_set, .page_boundary => {},
+            else => return bad,
+        }
+        var result: std.ArrayList(s.Record) = .empty;
+        var key = ix.Key{ .first = &scope, .second = label };
+        while (try self.lookup(.problem, key)) |v| : (key.number += 1) {
+            var it = std.mem.window(u8, v[4..], 16, 16);
+            while (it.next()) |bytes| {
+                const record = try self.node(bytes[0..16].*);
+                if (record.kind != .problem and record.kind != .subproblem) return bad;
+                const f = try s.Fields.parse(try q.cbor.parse(record.payload), 0x7fffe);
+                if (!std.mem.eql(u8, label, try f.text(3))) return bad;
+                result.append(self.fixed.allocator(), record) catch return limit;
+            }
+        }
+        return result.items;
+    }
+
+    /// Returns inert bytes only after verifying the concatenated asset digest.
+    pub fn asset(self: *Query, digest: q.Hash, out: []u8) ![]const u8 {
+        var key = ix.Key{ .first = &digest };
+        var used: usize = 0;
+        while (try self.lookup(.asset, key)) |v| : (key.number += 1) {
+            var it = std.mem.window(u8, v[4..], 4, 4);
+            while (it.next()) |bytes| {
+                const part = try self.chunk(w.read(u32, bytes), .asset);
+                if (part.len > out.len - used) return limit;
+                @memcpy(out[used..][0..part.len], part);
+                used += part.len;
+            }
+        }
+        if (used == 0) return missing;
+        if (!std.mem.eql(u8, &digest, &q.hash(out[0..used]))) return error.Integrity;
+        return out[0..used];
+    }
+};

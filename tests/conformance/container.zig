@@ -665,3 +665,65 @@ test "positional and mapped reads decode the same independent compressed frames"
     }
     try t.expectEqual(7, try handle.getPos());
 }
+
+test "lazy structural queries return verified spans, scoped problems and split assets" {
+    const scratch = try t.allocator.alloc(u8, 256 << 10);
+    defer t.allocator.free(scratch);
+    var arena: [65536]u8 = undefined;
+    var trace = Trace{ .data = @embedFile("compressed.quilldoc") };
+    var reader = try q.reader.Reader.open(t.allocator, trace.source(), .{}, &.{});
+    defer reader.deinit();
+    var query = try q.query.Query.init(&reader, &arena, scratch, .{});
+    const spans = try query.page("body", "7");
+    try t.expectEqual(4, spans.len);
+    try t.expectEqual(fixtureId(4), spans[0].record.id);
+    try t.expectEqualStrings("Show", spans[1].text());
+    try t.expectEqual(fixtureId(9), spans[2].record.id);
+    try t.expectEqualStrings(" why", spans[3].text());
+    try t.expect(trace.transferred < trace.data.len);
+    const requests = trace.requests;
+    const problems = try query.problems(spans[0].record.id, "1");
+    try t.expectEqual(1, problems.len);
+    try t.expectEqualStrings("Show why", problems[0].text);
+    try t.expectEqual(requests + 2, trace.requests);
+    try t.expectEqual(0, (try query.problems(spans[2].record.id, "1")).len);
+    try t.expectEqualStrings("A", (try query.node(fixtureId(7))).text);
+    const asset = "synthetic inert asset";
+    var out: [asset.len]u8 = undefined;
+    try t.expectError(error.ResourceLimit, query.asset(q.hash(asset), out[0..8]));
+    try t.expectEqualStrings(asset, try query.asset(q.hash(asset), &out));
+    try t.expectError(error.UnresolvedReference, query.asset(q.hash("absent"), &out));
+    try t.expectEqualStrings("Show", spans[1].text());
+}
+
+test "lazy passage lookup crosses pages and checks UTF-8 endpoints" {
+    var scratch: [4096]u8 = undefined;
+    var arena: [32768]u8 = undefined;
+    for ([_][]const u8{ @embedFile("literary.quilldoc"), @embedFile("utf8.quilldoc"), @embedFile("segment.quilldoc") }, 0..) |file, i| {
+        var reader = try q.reader.Reader.open(t.allocator, q.reader.Source.bytes(file), .{}, &.{});
+        defer reader.deinit();
+        var query = try q.query.Query.init(&reader, &arena, &scratch, .{});
+        if (i != 0) {
+            try t.expectError(error.InvalidFormat, query.passage("chapter/line"));
+            continue;
+        }
+        const spans = try query.passage("chapter/line");
+        try t.expectEqual(2, spans.len);
+        try t.expectEqualStrings("雪", spans[0].text());
+        try t.expectEqualStrings(" falls", spans[1].text());
+        try t.expectEqual(0, (try query.passage("chapter/missing")).len);
+        try t.expectError(error.InvalidFormat, query.passage("chapter//line"));
+    }
+}
+
+test "lazy queries stop at explicit work and memory limits" {
+    var scratch: [4096]u8 = undefined;
+    var arena: [16384]u8 = undefined;
+    var reader = try q.reader.Reader.open(t.allocator, q.reader.Source.bytes(golden), .{}, &.{});
+    defer reader.deinit();
+    try t.expectError(error.ResourceLimit, q.query.Query.init(&reader, arena[0..16], &scratch, .{}));
+    for ([_]q.validate.Limits{ .{ .references = 1 }, .{ .semantic_scan_bytes = 1 } }) |limits| {
+        var query = try q.query.Query.init(&reader, &arena, &scratch, limits);
+        try t.expectError(error.ResourceLimit, query.node(query.manifest.root));
+    }
+}

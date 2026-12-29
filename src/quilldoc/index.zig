@@ -45,7 +45,7 @@ fn checkNfc(s: []const u8) !void {
     if (size != s.len or !std.mem.eql(u8, s, std.mem.asBytes(&scratch)[0..s.len])) return bad;
 }
 
-fn checkPath(path: []const u8) !void {
+pub fn checkPath(path: []const u8) !void {
     var parts = std.mem.splitScalar(u8, path, '/');
     while (parts.next()) |part| {
         if (part.len == 0) return bad;
@@ -156,6 +156,10 @@ pub const Root = struct {
     }
 
     pub fn select(self: Root, target: Key) !?Descriptor {
+        return self.descriptors[try self.selectIndex(target) orelse return null];
+    }
+
+    pub fn selectIndex(self: Root, target: Key) !?usize {
         var lo: usize = 0;
         var hi = self.descriptors.len;
         while (lo < hi) {
@@ -163,7 +167,7 @@ pub const Root = struct {
             const key = try Key.parse(self.kind, self.descriptors[mid].fence);
             if (key.order(target) == .gt) hi = mid else lo = mid + 1;
         }
-        return if (lo == 0) null else self.descriptors[lo - 1];
+        return if (lo == 0) null else lo - 1;
     }
 };
 
@@ -201,7 +205,7 @@ pub const Page = struct {
         const mid = w.read(u32, slot[8..]);
         return .{ .key = self.bytes[start..mid], .value = self.bytes[mid..][0..w.read(u32, slot[12..])] };
     }
-    pub fn find(self: Page, target: Key) !?[]const u8 {
+    pub fn lowerBound(self: Page, target: Key) !?Pair {
         var lo: usize = 0;
         var hi: usize = self.count;
         while (lo < hi) {
@@ -210,10 +214,15 @@ pub const Page = struct {
             switch ((try Key.parse(self.kind, pair.key)).order(target)) {
                 .lt => lo = mid + 1,
                 .gt => hi = mid,
-                .eq => return pair.value,
+                .eq => return pair,
             }
         }
-        return null;
+        return self.at(lo);
+    }
+
+    pub fn find(self: Page, target: Key) !?[]const u8 {
+        const pair = try self.lowerBound(target) orelse return null;
+        return if ((try Key.parse(self.kind, pair.key)).order(target) == .eq) pair.value else null;
     }
 };
 
