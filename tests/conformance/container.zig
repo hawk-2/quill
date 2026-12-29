@@ -435,3 +435,52 @@ test "repeated printed pages preserve both boundaries and scoped problem identit
     try t.expectEqualSlices(u8, &fixtureId(6), problem[4..]);
     try t.expect(try lookupFixture(file, .problem, .{ .first = &fixtureId(9), .second = "1" }) == null);
 }
+
+test "directory enforces every decoded ceiling and compressed allowance" {
+    const maxima = [_]u64{ 16 << 20, 16 << 20, 64 << 10, 1 << 20, 4 << 20, 1 << 20 };
+    for (maxima, 1..) |max, kind| {
+        var entry = w.Entry{ .id = 1, .kind = @intCast(kind), .codec = 0, .offset = 128, .stored = max, .decoded = max, .digest = @splat(0) };
+        try entry.check();
+        entry.decoded += 1;
+        entry.stored += 1;
+        try t.expectError(error.InvalidFormat, entry.check());
+        entry.codec = 1;
+        entry.decoded = max;
+        entry.stored = max + (64 << 10);
+        if (kind <= 3) {
+            try t.expectError(error.InvalidFormat, entry.check());
+        } else {
+            try entry.check();
+            entry.stored += 1;
+            try t.expectError(error.InvalidFormat, entry.check());
+        }
+    }
+}
+
+test "opaque optional chunks still require integrity and cannot satisfy required references" {
+    var scratch: [32768]u8 = undefined;
+    const off = golden.len - 768;
+    var file: [golden.len + 72]u8 = undefined;
+    @memcpy(file[0..off], golden[0..off]);
+    @memcpy(file[off..][0..8], "optional");
+    const dir = file[off + 8 ..];
+    @memcpy(dir[0..768], golden[off..]);
+    const extra = w.Entry{ .id = 13, .kind = 99, .codec = 42, .optional = true, .offset = off, .stored = 8, .decoded = 8, .digest = q.hash("optional") };
+    try extra.write(dir[768..832]);
+    w.put(u64, file[32..], file.len);
+    w.put(u64, file[40..], off + 8);
+    w.put(u64, file[48..], dir.len);
+    @memcpy(file[88..120], &q.hash(dir));
+    try q.validate.structure(&file, &scratch, .{});
+    file[off] ^= 1;
+    try t.expectError(error.Integrity, q.validate.structure(&file, &scratch, .{}));
+    file[off] ^= 1;
+    dir[768 + 7] = 0;
+    @memcpy(file[88..120], &q.hash(dir));
+    try t.expectError(error.Unsupported, q.validate.structure(&file, &scratch, .{}));
+    dir[768 + 7] = 1;
+    dir[11 * 64 + 6] = 42;
+    dir[11 * 64 + 7] = 1;
+    @memcpy(file[88..120], &q.hash(dir));
+    try t.expectError(error.UnresolvedReference, q.validate.structure(&file, &scratch, .{}));
+}

@@ -4,13 +4,30 @@ const c = @cImport({
     @cInclude("zstd.h");
 });
 
-/// Call after verifying the stored hash. Both buffers are caller-owned.
-pub fn decode(alloc: std.mem.Allocator, src: []const u8, dst: []u8) !void {
+fn checkFrame(src: []const u8, decoded: usize) !void {
     var header: c.ZSTD_frameHeader = undefined;
     if (c.ZSTD_getFrameHeader(&header, src.ptr, src.len) != 0 or header.frameType != c.ZSTD_frame or
         header.dictID != 0 or header.windowSize > 4 * 1024 * 1024) return error.InvalidFormat;
     if (c.ZSTD_findFrameCompressedSize(src.ptr, src.len) != src.len) return error.InvalidFormat;
-    if (header.frameContentSize != std.math.maxInt(u64) and header.frameContentSize != dst.len) return error.InvalidFormat;
+    if (header.frameContentSize != std.math.maxInt(u64) and header.frameContentSize != decoded) return error.InvalidFormat;
+}
+
+/// Caller verifies the stored hash and chunk size limit first and owns the output.
+pub fn decodeAlloc(alloc: std.mem.Allocator, src: []const u8, decoded: usize) ![]u8 {
+    try checkFrame(src, decoded);
+    const dst = alloc.alloc(u8, decoded) catch return error.ResourceLimit;
+    errdefer alloc.free(dst);
+    try decompress(alloc, src, dst);
+    return dst;
+}
+
+/// Call after verifying the stored hash. Both buffers are caller-owned.
+pub fn decode(alloc: std.mem.Allocator, src: []const u8, dst: []u8) !void {
+    try checkFrame(src, dst.len);
+    try decompress(alloc, src, dst);
+}
+
+fn decompress(alloc: std.mem.Allocator, src: []const u8, dst: []u8) !void {
     const work = alloc.alignedAlloc(u8, .@"8", c.ZSTD_estimateDCtxSize()) catch return error.ResourceLimit;
     defer alloc.free(work);
     const ctx = c.ZSTD_initStaticDCtx(work.ptr, work.len) orelse return error.ResourceLimit;
@@ -50,4 +67,21 @@ test "codec workspaces respect caller allocation limits" {
     try std.testing.expectError(error.ResourceLimit, encode(fixed.allocator(), "quill", &buf));
     const stored = try encode(std.testing.allocator, "quill", &buf);
     try std.testing.expectError(error.ResourceLimit, decode(fixed.allocator(), stored, &out));
+}
+
+test "validate frame window and content size before reserving output" {
+    const t = std.testing;
+    // Single raw last block with one byte, no frame content size.
+    var frame = [_]u8{ 0x28, 0xb5, 0x2f, 0xfd, 0, 96, 9, 0, 0, 'Q' };
+    const exact = try decodeAlloc(t.allocator, &frame, 1);
+    defer t.allocator.free(exact);
+    try t.expectEqualStrings("Q", exact);
+    var fixed = std.heap.FixedBufferAllocator.init(&.{});
+    try t.expectError(error.ResourceLimit, decodeAlloc(fixed.allocator(), &frame, 1));
+    try t.expectError(error.InvalidFormat, decodeAlloc(t.allocator, &frame, 2));
+    frame[5] = 97; // First representable window above 4 MiB.
+    try t.expectError(error.InvalidFormat, decodeAlloc(fixed.allocator(), &frame, 1));
+    var buf: [128]u8 = undefined;
+    const sized = try encode(t.allocator, "quill", &buf);
+    try t.expectError(error.InvalidFormat, decodeAlloc(fixed.allocator(), sized, 4));
 }

@@ -71,11 +71,8 @@ const Document = struct {
             const e = try w.Entry.parse(dir[i * 64 ..][0..64]);
             if (e.kind < 1 or e.kind > 6 or e.codec > 1) continue;
             const stored = file[@intCast(e.offset)..][0..@intCast(e.stored)];
-            const b = if (e.codec == 0) stored else blk: {
-                const buf = try self.alloc.alloc(u8, @intCast(e.decoded));
-                try e.decode(self.alloc, stored, buf);
-                break :blk buf;
-            };
+            // verifyLayout already checked stored bytes against the directory digest.
+            const b = if (e.codec == 0) stored else try q.frame.decodeAlloc(self.alloc, stored, @intCast(e.decoded));
             try self.chunks.put(self.alloc, e.id, .{ .entry = e, .payload = b });
             if (e.kind != 4) continue;
             var off: usize = 0;

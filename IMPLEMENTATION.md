@@ -91,3 +91,7 @@ M0 httpz shutdown correction. Hosted run 52463757090 aborted in worker shutdown 
 M0 PDFium link checkpoint. Built the complete static archive in 1,154 Ninja steps. The first linked Debug test faulted in FPDF_LoadMemDocument64. Selecting Zig LLVM and LLD for this test with GNU libstdc++ passed the synthetic one-page render, text length, first glyph identity and geometry, and truncated input checks. The exact backend failure remains undiagnosed. Regenerating the GN graph required no further Ninja work. Added a separate cold build job. Host libraries remain a reproducibility dependency.
 
 Local regression after reapplying the httpz patch from the pinned archive passed 40/40 Debug tests across test, proto, epub-test, usearch-test, xapian-test, symengine-test, pdfium-headers and pdfium-test, and 34/34 ReleaseSafe tests for the test step. Bun lint, build, fixture checks and Protobuf integration passed. No ingestion, publication or cloud compatibility claims follow from these probes.
+
+Hosted CI run 52464847965 passed both Linux and PDFium jobs for 6e4121b, including dependency preparation and the patched httpz lifecycle checks.
+
+M1 codec limits. Full validation now checks Zstandard frame bounds, declared output size and window before allocating the output. The layout pass verifies all stored hashes first. Added zero-budget checks at 4 MiB and the next larger window, decoded and stored ceilings for every chunk type, and an optional extension whose bytes remain integrity checked. Unknown codecs cannot satisfy required semantic references. Debug passed 37/37.
