@@ -7,6 +7,13 @@ const bad = error.InvalidFormat;
 const limit = error.ResourceLimit;
 const missing = error.UnresolvedReference;
 
+pub const Exercise = struct {
+    statement: s.Record,
+    instructions: []const s.Record,
+    descendants: []const s.Record,
+    assets: []const q.Hash,
+};
+
 pub const Span = struct {
     record: s.Record,
     start: u32,
@@ -26,13 +33,15 @@ pub const Query = struct {
     scratch: []u8,
     remaining: usize,
     scan_budget: u64,
+    depth: usize,
+    nodes: usize,
     manifest: s.Manifest = undefined,
     chunks: std.AutoHashMapUnmanaged(u32, []const u8) = .empty,
     roots: [8]?ix.Root = @splat(null),
     run_ends: []u32 = &.{},
 
     pub fn init(reader: *q.reader.Reader, arena: []u8, scratch: []u8, limits: q.validate.Limits) !Query {
-        var self = Query{ .reader = reader, .fixed = std.heap.FixedBufferAllocator.init(arena), .scratch = scratch, .remaining = limits.references, .scan_budget = limits.semantic_scan_bytes };
+        var self = Query{ .reader = reader, .fixed = std.heap.FixedBufferAllocator.init(arena), .scratch = scratch, .remaining = limits.references, .scan_budget = limits.semantic_scan_bytes, .nodes = limits.nodes, .depth = limits.tree_depth };
         const raw = try self.chunk(1, .manifest);
         const ids = self.fixed.allocator().alloc(u32, raw.len / 32) catch return limit;
         self.manifest = try s.Manifest.parse(raw, reader.header, ids);
@@ -173,6 +182,70 @@ pub const Query = struct {
             }
         }
         return result.items;
+    }
+
+    /// Resolve a selected statement and its explicit dependencies. Return asset
+    /// IDs in encounter order so large media can be fetched individually.
+    pub fn exercise(self: *Query, id: q.Id) !Exercise {
+        const statement = try self.node(id);
+        if (statement.kind != .problem and statement.kind != .subproblem) return bad;
+        const alloc = self.fixed.allocator();
+        var instructions: std.ArrayList(s.Record) = .empty;
+        var descendants: std.ArrayList(s.Record) = .empty;
+        var assets: std.ArrayList(q.Hash) = .empty;
+        const fields = try s.Fields.parse(try q.cbor.parse(statement.payload), 0x7fffe);
+        if (fields.slots[16]) |ids| {
+            var it = ids.children();
+            while (it.rest.len != 0) {
+                const record = try self.node((try it.next()).body[0..16].*);
+                if (record.kind != .shared_instructions) return missing;
+                instructions.append(alloc, record) catch return limit;
+                try self.assetsOf(record, &assets);
+            }
+        }
+        try self.assetsOf(statement, &assets);
+
+        const Frame = struct { parent: q.Id, children: q.cbor.Cursor, ordinal: u32 = 0 };
+        var stack: std.ArrayList(Frame) = .empty;
+        var seen: std.AutoHashMapUnmanaged(q.Id, void) = .empty;
+        if (self.depth == 0 or self.nodes == 0) return limit;
+        seen.put(alloc, id, {}) catch return limit;
+        stack.append(alloc, .{ .parent = id, .children = statement.children.children() }) catch return limit;
+        while (stack.items.len != 0) {
+            const frame = &stack.items[stack.items.len - 1];
+            if (frame.children.rest.len == 0) {
+                _ = stack.pop();
+                continue;
+            }
+            if (stack.items.len >= self.depth or seen.count() >= self.nodes) return limit;
+            const child = (try frame.children.next()).body[0..16].*;
+            if ((seen.getOrPut(alloc, child) catch return limit).found_existing) return bad;
+            const indexed = try self.lookup(.structure, .{ .first = &frame.parent, .number = frame.ordinal }) orelse return missing;
+            if (!std.mem.eql(u8, &child, indexed)) return bad;
+            frame.ordinal += 1;
+            const record = try self.node(child);
+            try self.assetsOf(record, &assets);
+            descendants.append(alloc, record) catch return limit;
+            stack.append(alloc, .{ .parent = child, .children = record.children.children() }) catch return limit;
+        }
+        return .{ .statement = statement, .instructions = instructions.items, .descendants = descendants.items, .assets = assets.items };
+    }
+
+    fn assetsOf(self: *Query, record: s.Record, assets: *std.ArrayList(q.Hash)) !void {
+        const fields = try s.Fields.parse(try q.cbor.parse(record.payload), 0x7fffe);
+        if (fields.slots[6]) |refs| {
+            var it = refs.children();
+            while (it.rest.len != 0) try self.addAsset((try it.next()).body[0..32].*, assets);
+        }
+        switch (record.kind) {
+            .figure, .image, .diagram => try self.addAsset(fields.slots[16].?.body[0..32].*, assets),
+            else => {},
+        }
+    }
+
+    fn addAsset(self: *Query, digest: q.Hash, assets: *std.ArrayList(q.Hash)) !void {
+        _ = try self.lookup(.asset, .{ .first = &digest }) orelse return missing;
+        assets.append(self.fixed.allocator(), digest) catch return limit;
     }
 
     /// Returns inert bytes only after verifying the concatenated asset digest.

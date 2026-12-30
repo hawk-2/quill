@@ -16,7 +16,7 @@ test("native and scalar WASM validation agree on every conformance fixture", asy
     { module: "wasi_snapshot_preview1", name: "random_get", kind: "function" },
   ]);
   const files = Array.from(new Bun.Glob("*.quilldoc").scanSync(fixtures));
-  expect(files.length).toBeGreaterThanOrEqual(15);
+  expect(files.length).toBeGreaterThanOrEqual(16);
   for (const name of files) {
     const path = fixtures + name;
     const native = Bun.spawnSync(["zig-out/bin/quilldoc", "validate", path]);

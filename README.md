@@ -80,7 +80,7 @@ Inspection reads the header, directory and manifest only. JSON output identifies
 
 ## Range access and browser decoder
 
-`quilldoc.reader.Reader.open` borrows a revision-stable source and an optional cache buffer. Release the owned directory with `deinit`. Use `quilldoc.query.Query.init` for one bounded set of lookups. Supply separate arena, scratch and cache buffers. Query results borrow the arena. Use `page`, `passage`, `problems`, `node` and `asset` to resolve structural keys. An empty result means no matching list. Missing node and asset IDs return UnresolvedReference. Only full validation checks unrelated chunks.
+`quilldoc.reader.Reader.open` borrows a revision-stable source and an optional cache buffer. Release the owned directory with `deinit`. Use `quilldoc.query.Query.init` for one bounded set of lookups. Supply separate arena, scratch and cache buffers. Query results borrow the arena. Use `page`, `passage`, `problems`, `node` and `asset` to resolve structural keys. Call `exercise` with a selected problem ID to fetch shared instructions, descendants in preorder and indexed asset IDs. Fetch media bytes separately with `asset`. An empty result means no matching list. Missing node and asset IDs return UnresolvedReference. Only full validation checks unrelated chunks.
 
 Run `zig build wasm` to install `zig-out/bin/quilldoc.wasm`. The scalar ReleaseSafe reactor uses Zig's bundled libc and a single Web Crypto entropy import. The module has an 80 MiB memory ceiling. Its fixed buffers reserve 16 MiB each for the directory, output and validation scratch, plus 16 MiB and 64 KiB for input. Complete-file validation in WASM is intended for bounded inputs. Large documents use ranges.
 

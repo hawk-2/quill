@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-M0 Linux x86_64 build foundations and M1 native QuillDoc core are implemented and locally tested. M2 is next. Hosted checks passed for 339b50e. Cold verification of the updated EPUB pins is pending. Release approval, full transitive review, broader fuzzing, cross-target parity and representative benchmarks remain open. The chronological entries below record earlier checkpoints.
+M0 Linux build foundations, M1 native QuillDoc core and M2 access and tooling are implemented and locally tested. Hosted jobs passed for f37bac2 before M2. M2 verification covers Linux and Bun, including a worker and a loopback range server. Browser and mobile validation, CDN compatibility, representative performance comparisons and distribution clearance remain open. The chronological entries below record earlier checkpoints.
 
 ## Baseline and dependency order
 
@@ -121,3 +121,5 @@ M2 indexed retrieval. Query sessions borrow bounded caller memory and cache deco
 M2 WASM and HTTP. Hosted run 52530849115 passed both jobs for f37bac2. Zig Build now compiles a scalar wasm32-wasi ReleaseSafe reactor with the shared wire, schema, index, BLAKE3, utf8proc and Zstandard decoder. The default executable link expected main. The reactor uses Web Crypto for its sole entropy import, with no external WASI runtime or filesystem. Maximum linear memory is 80 MiB. Full validation has a 16 MiB scratch budget and is for bounded files. The browser range path verifies framing and chunk integrity only. Native queries own structural traversal.
 
 TypeScript bindings and a dedicated worker enforce one active request, exact bounded HTTP 206 response bodies, a strong ETag and revision invalidation. The first worker test inherited an intentional wrong-offset response from the preceding negative case. Resetting that synthetic server mode fixed the test setup. Local Debug passed 55/55 with integration probes and three CLI subprocess checks. Frozen Bun install, lint, build and all three Bun tests passed. Native and WASM agreed on all 15 fixtures. The Bun loopback worker test covered a compressed asset, changed generation and invalidation. Real browsers, CDN behavior and mobile memory are unverified.
+
+M2 exercise lookup. Query.exercise returns the selected statement, shared instructions, ordered descendants and indexed media IDs. Traversal is iterative, checks structure ordinals and enforces limits on depth and node count. Asset bytes remain demand-loaded and hash checked. A new synthetic fixture includes two subproblems and a figure linked to a split asset. Native and WASM validators agreed on all 16 fixtures. Local regression passed 56/56 Debug with native probes, 48/48 ReleaseSafe for the test step, three CLI checks, lint, strict TypeScript, fixture regeneration and three Bun tests with 33 assertions. Results include cached Zig steps. Hosted M2 verification pending.

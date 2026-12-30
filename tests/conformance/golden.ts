@@ -246,6 +246,20 @@ async function textbook(name: string, previous = false) {
     else if (name === "scope") nodes.push([21, 1, [], ""]);
     else nodes.push([21, 8, [], "start end"]);
   }
+  if (name === "exercise") {
+    const rootChildren = nodes[0]![2];
+    rootChildren.splice(rootChildren.indexOf(10), 1);
+    nodes.find(([id]) => id === 6)![2].push(10);
+    const figure = nodes.splice(
+      nodes.findIndex(([id]) => id === 10),
+      1,
+    )[0]!;
+    nodes.splice(
+      nodes.findIndex(([id]) => id === 9),
+      0,
+      figure,
+    );
+  }
   const records: Buffer[] = [];
   const entries: [number, Buffer, Buffer][] = [];
   let offset = 0;
@@ -345,6 +359,7 @@ await textbook("previous", true);
 for (const name of [
   "textbook",
   "compressed",
+  "exercise",
   "asset",
   "source",
   "grid",

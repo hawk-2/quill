@@ -727,3 +727,27 @@ test "lazy queries stop at explicit work and memory limits" {
         try t.expectError(error.ResourceLimit, query.node(query.manifest.root));
     }
 }
+
+test "exercise lookup follows instructions, ordered subparts and media under depth limits" {
+    const file = @embedFile("exercise.quilldoc");
+    var scratch: [131072]u8 = undefined;
+    try q.validate.structure(file, &scratch, .{});
+    var arena: [65536]u8 = undefined;
+    var reader = try q.reader.Reader.open(t.allocator, q.reader.Source.bytes(file), .{}, &.{});
+    defer reader.deinit();
+    var query = try q.query.Query.init(&reader, &arena, &scratch, .{});
+    const result = try query.exercise(fixtureId(6));
+    try t.expectEqualStrings("Show why", result.statement.text);
+    try t.expectEqual(1, result.instructions.len);
+    try t.expectEqualStrings("Explain.", result.instructions[0].text);
+    try t.expectEqual(3, result.descendants.len);
+    try t.expectEqualStrings("A", result.descendants[0].text);
+    try t.expectEqualStrings("B", result.descendants[1].text);
+    try t.expectEqual(.figure, result.descendants[2].kind);
+    try t.expectEqual(1, result.assets.len);
+    var out: [64]u8 = undefined;
+    try t.expectEqualStrings("synthetic inert asset", try query.asset(result.assets[0], &out));
+    try t.expectError(error.InvalidFormat, query.exercise(fixtureId(5)));
+    var shallow = try q.query.Query.init(&reader, &arena, &scratch, .{ .tree_depth = 1 });
+    try t.expectError(error.ResourceLimit, shallow.exercise(fixtureId(6)));
+}
