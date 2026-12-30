@@ -729,3 +729,29 @@ test "exercise lookup follows instructions, ordered subparts and media under dep
     var shallow = try q.query.Query.init(&reader, &arena, &scratch, .{ .tree_depth = 1 });
     try t.expectError(error.ResourceLimit, shallow.exercise(fixtureId(6)));
 }
+
+test "repeat exercise lookup reuses decoded ranges after releasing the query arena" {
+    var trace = Trace{ .data = @embedFile("exercise.quilldoc") };
+    var cache: [16384]u8 = undefined;
+    var reader = try q.reader.Reader.open(t.allocator, trace.source(), .{}, &cache);
+    defer reader.deinit();
+    var arena: [65536]u8 = undefined;
+    var scratch: [16384]u8 = undefined;
+    for (0..2) |pass| {
+        trace.requests = 0;
+        trace.transferred = 0;
+        var query = try q.query.Query.init(&reader, &arena, &scratch, .{});
+        const spans = try query.page("body", "7");
+        const problems = try query.problems(spans[0].record.id, "1");
+        const result = try query.exercise(problems[0].id);
+        try t.expectEqualStrings("Explain.", result.instructions[0].text);
+        try t.expectEqual(3, result.descendants.len);
+        if (pass == 0) {
+            try t.expect(trace.requests > 0);
+        } else {
+            try t.expectEqual(0, trace.requests);
+            try t.expectEqual(0, trace.transferred);
+        }
+        @memset(&arena, 0);
+    }
+}

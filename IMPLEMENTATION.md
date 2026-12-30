@@ -127,3 +127,5 @@ M2 exercise lookup. Query.exercise returns the selected statement, shared instru
 M2 measurement. The exercise microbenchmark measured 20 reads and 2,856 bytes on every repeated lookup with eight cache slots. Raw samples and the exact measurement scope are in benchmarks/. Local tests passed 48/48 after sharing the range trace helper.
 
 CI follow-up. Run 52742991423 had one preparation failure on the zlib digest. Locally the official GitHub release and upstream archive matched the original pin. Preparation now tries those sources in order, holding both to the same digest. Tested rejection, fallback, failure cleanup and a fresh download compared with the original archive.
+
+M2 cache follow-up. With 32 slots and the same 16 KiB caller cache, both measured runs reduced repeat reads from 20 to zero. Warm median latency was 25.548 and 26.329 microseconds. Fixed metadata grows by 576 bytes on x86_64. See benchmarks/README.md for raw data and scope. Debug with native probes passed 57/57 plus the CLI checks. Bun lint, build and all three tests passed. A regression test clears the query arena before the second lookup to isolate the reader cache.

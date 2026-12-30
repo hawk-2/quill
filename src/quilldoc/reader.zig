@@ -67,7 +67,7 @@ pub const Reader = struct {
     directory: []const u8,
     allocator: Allocator,
     cache: []u8,
-    slots: [8]Slot = @splat(.{}),
+    slots: [32]Slot = @splat(.{}),
     cursor: usize = 0,
     next: usize = 0,
 

@@ -16,3 +16,14 @@ The guest was shared with other work. Tail variability and fixture size preclude
 Run `zig build bench -Doptimize=ReleaseSafe -- exercise` twice. Each CSV separates opening the 9,456-byte synthetic document from the first query and 1,000 subsequent queries. Each query starts with an empty 64 KiB arena, reuses the reader's 16 KiB decoded cache and 256 KiB scratch buffer, resolves printed page 7, scopes problem 1 to its first boundary and loads the instructions, subparts and figure reference. Media bytes are excluded. The source is an in-memory range adapter. Request and byte counts measure what crosses that adapter. Arena usage excludes the directory, cache, scratch, stack and allocator overhead. These timings include cloud CPU scheduling noise and exclude network and disk latency.
 
 The two exercise-8 runs on the Linux x86_64 AMD EPYC 9V74 guest used Zig 0.15.2 with a two-CPU quota. Opening took two reads and 4,096 bytes, followed by 20 reads and 2,856 bytes per query. The eight cache slots evicted the working set even though the cache had spare bytes. Every repeated query incurred the same 20 reads. The arena used 7,768 bytes.
+
+The exercise-32 runs used the same setup with 32 slots. Increasing the slot count adds 576 bytes of fixed metadata per reader on x86_64. It leaves the caller's cache byte budget unchanged. Opening and the first query transferred the same number of bytes as before. All 2,000 repeats used zero source reads. This fixture fits in cache. Larger working sets can still evict entries.
+
+| Slots and run | Repeat p50 (µs) | p95 (µs) | p99 (µs) | Source reads per repeat |
+|---|---:|---:|---:|---:|
+| 8 A | 31.406 | 1217.795 | 3085.429 | 20 |
+| 8 B | 32.778 | 562.309 | 1579.920 | 20 |
+| 32 A | 25.548 | 184.302 | 531.774 | 0 |
+| 32 B | 26.329 | 217.781 | 1426.272 | 0 |
+
+Percentiles use nearest ranks. Timings vary substantially between runs. The observed reduction in range requests is the regression criterion. Run the eight-slot version from commit bdaf4b5 to reproduce the baseline.
