@@ -79,6 +79,8 @@ pub fn build(b: *std.Build) void {
     suite.addImport("quilldoc", core);
     const assignment = b.createModule(.{ .root_source_file = b.path("src/search/assignment.zig"), .target = target, .optimize = optimize });
     assignment.addImport("quilldoc", core);
+    backend.addImport("assignment", assignment);
+    integration.addAnonymousImport("book", .{ .root_source_file = b.path("tests/conformance/compressed.quilldoc") });
     const rank = b.createModule(.{ .root_source_file = b.path("src/search/rank.zig"), .target = target, .optimize = optimize });
     rank.addImport("quilldoc", core);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = rank })).step);

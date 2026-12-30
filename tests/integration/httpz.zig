@@ -63,6 +63,7 @@ test "concurrent loopback connections preserve request-local query data" {
 
 const backend = @import("backend");
 const Fixture = struct {
+    book: std.atomic.Value(bool) = .init(false),
     revoked: std.atomic.Value(bool) = .init(false),
     stale: std.atomic.Value(bool) = .init(false),
     reads: std.atomic.Value(usize) = .init(0),
@@ -83,11 +84,12 @@ const Fixture = struct {
         items[0] = (try current(ctx, a, uid, .{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 })).?;
         return .{ .items = items, .next = null };
     }
-    fn current(_: *anyopaque, _: std.mem.Allocator, _: []const u8, id: [16]u8) !?backend.catalog.Publication {
+    fn current(ctx: *anyopaque, _: std.mem.Allocator, _: []const u8, id: [16]u8) !?backend.catalog.Publication {
         if (id[15] != 1) return null;
         var revision = id;
-        revision[15] = 2;
-        const artifact = backend.catalog.Artifact{ .bucket = "local", .object = "fixture", .generation = 9, .bytes = 8, .digest = .{1} ** 32 };
+        const use_book = get(ctx).book.load(.acquire);
+        revision[15] = if (use_book) 23 else 2;
+        const artifact = backend.catalog.Artifact{ .bucket = "local", .object = "fixture", .generation = 9, .bytes = if (use_book) @embedFile("book").len else 8, .digest = .{1} ** 32 };
         return .{ .document = id, .revision = revision, .title = "Study", .edition = "I", .artifact = artifact, .original = artifact, .search = artifact, .state = .unreviewed, .hunter_distribution = true, .original_display = true };
     }
     fn commit(_: *anyopaque, _: []const u8, _: ?backend.catalog.Expectation, _: backend.catalog.Publication) !void {
@@ -96,18 +98,23 @@ const Fixture = struct {
     fn read(ctx: *anyopaque, artifact: backend.catalog.Artifact, offset: u64, dst: []u8) !backend.artifacts.Store.Receipt {
         const f = get(ctx);
         _ = f.reads.fetchAdd(1, .monotonic);
-        @memcpy(dst, "abcdefgh"[offset..][0..dst.len]);
-        return .{ .generation = if (f.stale.load(.acquire)) 10 else artifact.generation, .offset = offset, .total = 8, .count = dst.len };
+        const data: []const u8 = if (artifact.bytes == 8) "abcdefgh" else @embedFile("book");
+        @memcpy(dst, data[offset..][0..dst.len]);
+        return .{ .generation = if (f.stale.load(.acquire)) 10 else artifact.generation, .offset = offset, .total = artifact.bytes, .count = dst.len };
     }
 };
 
 fn expectResponse(address: std.net.Address, path: []const u8, headers: []const u8, code: u16, needle: []const u8) !void {
+    return expectRequest(address, path, headers, null, code, needle);
+}
+fn expectRequest(address: std.net.Address, path: []const u8, headers: []const u8, body: ?[]const u8, code: u16, needle: []const u8) !void {
     const client = try std.net.tcpConnectToAddress(address);
     defer client.close();
     const timeout = std.posix.timeval{ .sec = 5, .usec = 0 };
     try std.posix.setsockopt(client.handle, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, std.mem.asBytes(&timeout));
     var req: [1024]u8 = undefined;
-    try client.writeAll(try std.fmt.bufPrint(&req, "GET {s} HTTP/1.1\r\nHost: localhost\r\n{s}Connection: close\r\n\r\n", .{ path, headers }));
+    const payload = body orelse "";
+    try client.writeAll(try std.fmt.bufPrint(&req, "{s} {s} HTTP/1.1\r\nHost: localhost\r\n{s}Connection: close\r\nContent-Length: {d}\r\n\r\n{s}", .{ if (body == null) "GET" else "POST", path, headers, payload.len, payload }));
     var buf: [4096]u8 = undefined;
     var n: usize = 0;
     while (n < buf.len) {
@@ -160,6 +167,12 @@ test "authenticated catalog and revision ranges enforce revocation and object ge
     f.revoked.store(true, .release);
     try expectResponse(address, path, range, 403, "Forbidden");
     try std.testing.expectEqual(2, f.reads.load(.monotonic));
+    f.book.store(true, .release);
+    f.revoked.store(false, .release);
+    f.stale.store(false, .release);
+    const search = document ++ "/revisions/01900000000070008000000000000017/search";
+    try expectRequest(address, search, auth, "{\"query\":\"page 7 problem 1\",\"namespace\":\"body\"}", 200, "\"node\":\"01900000000070008000000000000006\"");
+    try expectRequest(address, search, auth, "{\"query\":\"page 7\"}", 400, "BadRequest");
 }
 
 const MockGcs = struct {

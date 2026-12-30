@@ -24,6 +24,7 @@ pub const Publication = struct {
     state: enum { candidate, unreviewed, reported, verified, corrected, incorrect, withdrawn },
     hunter_distribution: bool,
     original_display: bool,
+    scenes: []const @import("assignment").Scene = &.{},
 
     pub fn readable(self: Publication) !void {
         if (!self.hunter_distribution) return error.NotFound;

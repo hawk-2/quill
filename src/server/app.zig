@@ -63,10 +63,14 @@ pub const App = struct {
         router.delete("/v1/jobs/:job", jobRequest, .{});
         router.get("/v1/documents", list, .{});
         router.get("/v1/documents/:document", describe, .{});
+        router.post("/v1/documents/:document/revisions/:revision/search", search, .{});
         router.get("/v1/documents/:document/revisions/:revision/content", content, .{});
         router.get("/v1/documents/:document/revisions/:revision/original", original, .{});
     }
 
+    fn search(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        self.serve(req, res, .search) catch |err| try failure(res, err);
+    }
     fn describe(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
         self.serve(req, res, .metadata) catch |err| try failure(res, err);
     }
@@ -77,7 +81,7 @@ pub const App = struct {
         self.serve(req, res, .original) catch |err| try failure(res, err);
     }
 
-    fn serve(self: *App, req: *httpz.Request, res: *httpz.Response, kind: enum { metadata, content, original }) !void {
+    fn serve(self: *App, req: *httpz.Request, res: *httpz.Response, kind: enum { metadata, content, original, search }) !void {
         res.header("Cache-Control", "private, no-store, no-transform");
         res.header("X-Content-Type-Options", "nosniff");
         const principal = try self.authority.authenticate(req.arena, req.header("authorization"), std.time.timestamp());
@@ -100,6 +104,7 @@ pub const App = struct {
         }
         const revision = try parseId(req.param("revision"));
         if (!std.mem.eql(u8, &revision, &publication.revision)) return error.SourceChanged;
+        if (kind == .search) return @import("search.zig").resolve(self.objects, publication, req, res);
         const artifact = if (kind == .original) blk: {
             if (!publication.original_display) return error.NotFound;
             break :blk publication.original orelse return error.NotFound;
@@ -139,8 +144,9 @@ fn failure(res: *httpz.Response, err: anyerror) !void {
         error.Forbidden => 403,
         error.NotFound => 404,
         error.Conflict => 409,
-        error.SourceChanged => 412,
+        error.SourceChanged, error.RevisionChanged, error.RevisionMismatch => 412,
         error.BadRange => 416,
+        error.NotStructural, error.ResourceLimit, error.QueryLimit => 422,
         else => 503,
     };
     res.status = status;

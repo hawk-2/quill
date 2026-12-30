@@ -38,3 +38,9 @@ An approved operator or administrator may use `/v1/jobs/{key}`. The lowercase 64
 | DELETE | Cancel unfinished work. Repeating cancellation is safe. Completed jobs return HTTP 409. |
 
 The Firestore region_jobs record stores a pending dispatch flag and the current lease and fence. Enqueue does not call an inference provider. Internal workers must claim, renew and complete through transactions. A stale lease cannot write a checkpoint. An expired model stage is blocked for outcome reconciliation. A completion receipt must describe an already durable artifact.
+
+## Structural assignment search
+
+POST JSON to `/v1/documents/{document}/revisions/{revision}/search`. The query field accepts page, problem, passage or act/scene references. For example, `{"query":"page 7 problems 1–3","namespace":"body"}`. Printed references require an edition namespace. A problem-only request may specify a scope UUID. A scene requires an edition-specific mapping. Missing references return an empty matches array. Each match supplies a node ID, optional scope, and UTF-8 start and end offsets. End 4294967295 denotes the complete node.
+
+Limits are 16 KiB per body, 4 KiB per query, 128 requested problem labels, 256 hits, 128 artifact reads and 32 MiB transferred per lookup. The server pins one publication and returns its revision and original-display requirement. Structural requests never dispatch inference. Unsupported text queries on the structural-only build return 422.

@@ -237,3 +237,7 @@ Local zig build test api passed 25/25 steps and 60/60 tests including live loopb
 Added job identity and lifecycle in src/worker/jobs.zig, transactional Firestore persistence, operator-only PUT/GET/DELETE routes and durable dispatch intent. A stage key covers the source, edition revision, region, parser and configuration inputs. Claims increment a fence, expire and have finite retries. Late completions fail. An expired inference stage blocks for reconciliation. Queue delivery, durable artifact verification by the dispatching worker, and automatic reconciliation are still pending.
 
 Local zig build test api passed 62/62 including state transitions and Firestore request fixtures covering duplicate creation, cancellation, stale completion and approval withdrawal. No queue or inference request ran.
+
+### M5 in progress — structural REST retrieval
+
+Added a bounded QuillDoc range adapter over immutable object storage, explicit scene mappings in publication metadata and a revision-pinned POST search route. Requests require a current membership and readable publication. Results carry semantic IDs and byte spans. Local zig build test api passed 62/62 including the real httpz loopback route resolving page 7 problem 1 over the compressed fixture and rejecting a missing namespace. No inference or external request occurred.
