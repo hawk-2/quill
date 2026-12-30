@@ -755,3 +755,49 @@ test "repeat exercise lookup reuses decoded ranges after releasing the query are
         @memset(&arena, 0);
     }
 }
+
+const assignment = @import("assignment");
+
+test "assignment labels remain exact with bounded numeric ranges" {
+    const parsed = try assignment.parse("Page 941 problems 31–35, 40, A-2");
+    try t.expectEqualStrings("941", parsed.problems.page.?);
+    var labels = assignment.Labels{ .remaining = parsed.problems.labels };
+    for ([_][]const u8{ "31", "32", "33", "34", "35", "40", "A-2" }) |s| try t.expectEqualStrings(s, (try labels.next()).?);
+    try t.expect(try labels.next() == null);
+    try t.expectError(error.QueryLimit, assignment.parse("page iv #1-4294967295"));
+    try t.expectError(error.InvalidQuery, assignment.parse("problems 10-2"));
+    try t.expectError(error.InvalidQuery, assignment.parse("page 1 problems 4,"));
+    try t.expectEqualStrings("vector spaces", (try assignment.parse("vector spaces")).text);
+}
+
+test "assignment lookup covers repeated boundaries and rejects stale revisions" {
+    const scratch = try t.allocator.alloc(u8, 256 << 10);
+    defer t.allocator.free(scratch);
+    var arena: [65536]u8 = undefined;
+    var reader = try q.reader.Reader.open(t.allocator, q.reader.Source.bytes(@embedFile("compressed.quilldoc")), .{}, &.{});
+    defer reader.deinit();
+    var query = try q.query.Query.init(&reader, &arena, scratch, .{});
+    var out: [8]assignment.Hit = undefined;
+    var edition = assignment.Edition{ .document = reader.header.document, .revision = reader.header.revision, .namespace = "body" };
+    const hits = try assignment.resolve(&query, edition, try assignment.parse("p. 7 #1-2"), &out);
+    try t.expectEqual(1, hits.len);
+    try t.expectEqual(fixtureId(6), hits[0].node);
+    try t.expectEqual(fixtureId(4), hits[0].scope.?);
+    try t.expectEqual(4, (try assignment.resolve(&query, edition, try assignment.parse("page 7"), &out)).len);
+    try t.expectEqual(0, (try assignment.resolve(&query, edition, try assignment.parse("page 8"), &out)).len);
+    edition.revision[15] ^= 1;
+    try t.expectError(error.RevisionMismatch, assignment.resolve(&query, edition, try assignment.parse("page 7"), &out));
+}
+
+test "literary queries use edition-specific passage paths" {
+    var scratch: [262144]u8 = undefined;
+    var arena: [65536]u8 = undefined;
+    var reader = try q.reader.Reader.open(t.allocator, q.reader.Source.bytes(@embedFile("literary.quilldoc")), .{}, &.{});
+    defer reader.deinit();
+    var query = try q.query.Query.init(&reader, &arena, &scratch, .{});
+    var out: [8]assignment.Hit = undefined;
+    const edition = assignment.Edition{ .document = reader.header.document, .revision = reader.header.revision, .namespace = "", .scenes = &.{.{ .act = "III", .scene = "II", .path = "chapter/line" }} };
+    const hits = try assignment.resolve(&query, edition, try assignment.parse("act III scene ii"), &out);
+    try t.expectEqual(2, hits.len);
+    try t.expectEqual(0, (try assignment.resolve(&query, edition, try assignment.parse("act I scene ii"), &out)).len);
+}

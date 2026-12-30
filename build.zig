@@ -68,6 +68,12 @@ pub fn build(b: *std.Build) void {
     b.step("bench", "Measure structural validation or exercise range lookup").dependOn(&run_bench.step);
     const suite = b.createModule(.{ .root_source_file = b.path("tests/conformance/container.zig"), .target = target, .optimize = optimize });
     suite.addImport("quilldoc", core);
+    const assignment = b.createModule(.{ .root_source_file = b.path("src/search/assignment.zig"), .target = target, .optimize = optimize });
+    assignment.addImport("quilldoc", core);
+    const rank = b.createModule(.{ .root_source_file = b.path("src/search/rank.zig"), .target = target, .optimize = optimize });
+    rank.addImport("quilldoc", core);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = rank })).step);
+    suite.addImport("assignment", assignment);
     fixtures.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = suite })).step);
     test_step.dependOn(fixtures);
     const lexical = b.createModule(.{ .root_source_file = b.path("tests/integration/xapian.zig"), .target = target, .optimize = optimize, .link_libcpp = true });

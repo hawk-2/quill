@@ -195,3 +195,9 @@ Debug native ingestion passed 21/21, including the seed corpus. This is not a su
 ### M3 measurement — isolated process memory
 
 Hosted run 52751876857 passed both jobs for 05c6873. Added a strictly typed Bun benchmark and four raw CSVs under benchmarks. Each run validated the same synthetic draft across 101 worker processes. Corrected the initial CSV header to bytes per Bun's resourceUsage contract. In Debug the three fixed temporary allocations touched most of their memory even for one page. Switched them to one anonymous Linux mapping with the same bounded slices and explicit unmap. Maximum repeated child RSS fell from 422,002,688 to 30,564,352 bytes. See benchmarks/README.md for timings and limitations. Worker build, typecheck and lint passed.
+
+### M4 in progress — exact assignments and reciprocal rank fusion
+
+Added bounded Zig assignment parsing and direct QuillDoc lookup for printed pages, scoped problems, numeric ranges and named passages. Scene names require edition-supplied passage mappings because v1 paths are publisher-assigned. Exact misses remain empty. The query checks document and revision before retrieval. The caller supplies an authorized edition. Added deterministic reciprocal rank fusion with a configurable offset, exact-order precedence, duplicate suppression and rational comparisons. Reject mismatched audience, revision or generation before merging. Scope checks do not replace authorization or partitioned retrieval.
+
+Debug zig build test passed 56/56 using independent compressed textbook and literary fixtures plus rank tests. Covered repeated page labels, stale revisions, range limits, deterministic ties and audience mismatch. Native engine snapshot binding, relevance and ANN comparisons, and publication are outstanding. GPL/HCL review continues to gate distribution of linked Xapian binaries.
