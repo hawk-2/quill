@@ -69,3 +69,123 @@ test "libzip round trip uses static zlib and parses the recovered container" {
     defer c.xmlFreeDoc(doc);
     try std.testing.expectEqualStrings("container", std.mem.span(c.xmlDocGetRootElement(doc).*.name));
 }
+
+const epub = @import("epub");
+const a = std.testing.allocator;
+const limits = epub.Limits{ .bytes = 65536, .entries = 8, .inflated = 4096, .member = 2048, .depth = 4 };
+const Member = struct { name: [:0]const u8, data: []const u8 };
+
+fn fixture(members: []const Member) ![]u8 {
+    var err: c.zip_error_t = undefined;
+    c.zip_error_init(&err);
+    defer c.zip_error_fini(&err);
+    const source = c.zip_source_buffer_create(null, 0, 0, &err) orelse return error.CreateSource;
+    defer c.zip_source_free(source);
+    {
+        const zip = c.zip_open_from_source(source, c.ZIP_CREATE | c.ZIP_TRUNCATE, &err) orelse return error.CreateArchive;
+        c.zip_source_keep(source);
+        errdefer c.zip_discard(zip);
+        for (0..members.len + 1) |i| {
+            const m = if (i == 0) Member{ .name = "mimetype", .data = "application/epub+zip" } else members[i - 1];
+            const entry = c.zip_source_buffer(zip, m.data.ptr, m.data.len, 0) orelse return error.CreateEntry;
+            const index = c.zip_file_add(zip, m.name.ptr, entry, 0);
+            if (index < 0) {
+                c.zip_source_free(entry);
+                return error.AddEntry;
+            }
+            if (c.zip_set_file_compression(zip, @intCast(index), if (i == 0) c.ZIP_CM_STORE else c.ZIP_CM_DEFLATE, 0) != 0) return error.SetCompression;
+        }
+        if (c.zip_close(zip) != 0) return error.WriteArchive;
+    }
+    if (c.zip_source_open(source) != 0) return error.OpenSource;
+    var bytes: [65536]u8 = undefined;
+    const n = c.zip_source_read(source, &bytes, bytes.len);
+    if (c.zip_source_close(source) != 0 or n < 0) return error.ReadSource;
+    return a.dupe(u8, bytes[0..@intCast(n)]);
+}
+
+test "OCF validates archive budgets before reading members" {
+    const data = "synthetic text" ** 60;
+    const bytes = try fixture(&.{.{ .name = "Text/book.xhtml", .data = data }});
+    defer a.free(bytes);
+    const archive = try epub.Archive.open(bytes, limits);
+    defer archive.close();
+    const content = try archive.read(a, "Text/book.xhtml");
+    defer a.free(content);
+    try std.testing.expectEqualStrings(data, content);
+    try std.testing.expectError(error.MissingMember, archive.read(a, "absent"));
+    try std.testing.expectError(error.InvalidArchive, epub.Archive.open(bytes[0 .. bytes.len - 12], limits));
+    var cap = limits;
+    cap.entries = 1;
+    try std.testing.expectError(error.EntryLimit, epub.Archive.open(bytes, cap));
+    cap = limits;
+    cap.inflated = data.len + 19;
+    try std.testing.expectError(error.InflationLimit, epub.Archive.open(bytes, cap));
+    cap = limits;
+    cap.depth = 1;
+    try std.testing.expectError(error.DepthLimit, epub.Archive.open(bytes, cap));
+    bytes[30] = 'X';
+    try std.testing.expectError(error.InvalidEpub, epub.Archive.open(bytes, limits));
+}
+
+test "reject unsafe archive names and external or escaping IRIs" {
+    const bytes = try fixture(&.{.{ .name = "../escaped", .data = "x" }});
+    defer a.free(bytes);
+    try std.testing.expectError(error.UnsafePath, epub.Archive.open(bytes, limits));
+    const base = "OPS/package.opf";
+    const path = try epub.resolve(a, base, "../Text/./a%20b.xhtml", 4);
+    defer a.free(path);
+    try std.testing.expectEqualStrings("Text/a b.xhtml", path);
+    for ([_][]const u8{ "", "//host", "/root", "https://host", "file:a", "../../x", "%2e%2e/x", "a%2fb", "a%5cb", "a%00", "a%ff", "a%2", "a//b", "a?b", "a#b" }) |bad| {
+        try std.testing.expectError(error.UnsafePath, epub.resolve(a, base, bad, 4));
+    }
+}
+
+const containerXml =
+    \\<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+    \\<rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
+    \\</container>
+;
+const packageXml =
+    \\<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="uid" version="3.0">
+    \\<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    \\<dc:title>Study &amp; review</dc:title><dc:language>en</dc:language>
+    \\<dc:identifier>other</dc:identifier><dc:identifier id="uid">synthetic</dc:identifier></metadata>
+    \\<manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    \\<item id="b" href="../b.xhtml" media-type="application/xhtml+xml"/></manifest>
+    \\<spine><itemref idref="b"/><itemref idref="a" linear="no"/></spine></package>
+;
+
+fn readPackage(container: []const u8, package: []const u8) !epub.Package {
+    const bytes = try fixture(&.{
+        .{ .name = "META-INF/container.xml", .data = container },
+        .{ .name = "OPS/book.opf", .data = package },
+        .{ .name = "OPS/a.xhtml", .data = "<html/>" },
+        .{ .name = "b.xhtml", .data = "<html/>" },
+    });
+    defer a.free(bytes);
+    const archive = try epub.Archive.open(bytes, limits);
+    defer archive.close();
+    return epub.Package.read(archive, a);
+}
+
+test "package owns metadata, manifest and spine in reading order" {
+    var package = try readPackage(containerXml, packageXml);
+    defer package.deinit();
+    try std.testing.expectEqualStrings("Study & review", package.title);
+    try std.testing.expectEqualStrings("synthetic", package.identifier);
+    try std.testing.expectEqualStrings("en", package.language);
+    try std.testing.expectEqualStrings("OPS/a.xhtml", package.navigation.?.path);
+    try std.testing.expectEqual(2, package.manifest.count());
+    try std.testing.expectEqual(2, package.spine.len);
+    try std.testing.expectEqualStrings("b.xhtml", package.spine[0].item.path);
+    try std.testing.expect(package.spine[0].linear);
+    try std.testing.expect(!package.spine[1].linear);
+}
+test "reject DTDs, wrong namespaces and dangling spine references" {
+    try std.testing.expectError(error.Doctype, readPackage("<!DOCTYPE container SYSTEM 'https://example.invalid/dtd'>" ++ containerXml, packageXml));
+    try std.testing.expectError(error.InvalidRoot, readPackage("<container/>", packageXml));
+    const bad = try std.mem.replaceOwned(u8, a, packageXml, "idref=\"b\"", "idref=\"z\"");
+    defer a.free(bad);
+    try std.testing.expectError(error.UnknownItem, readPackage(containerXml, bad));
+}

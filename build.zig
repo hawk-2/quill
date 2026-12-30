@@ -101,6 +101,10 @@ pub fn build(b: *std.Build) void {
     vector.addObjectFile(b.path(".tools/usearch-build/libusearch_static_c.a"));
     b.step("usearch-test", "Check static USearch C API").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = vector })).step);
     const epub = b.createModule(.{ .root_source_file = b.path("tests/integration/epub.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const ocf = b.createModule(.{ .root_source_file = b.path("src/ingest/epub.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    ocf.addIncludePath(b.path(".tools/epub/include"));
+    ocf.addIncludePath(b.path(".tools/epub/include/libxml2"));
+    epub.addImport("epub", ocf);
     epub.addIncludePath(b.path(".tools/epub/include"));
     epub.addIncludePath(b.path(".tools/epub/include/libxml2"));
     for ([_][]const u8{ "zip", "xml2", "z" }) |lib| epub.addObjectFile(b.path(b.fmt(".tools/epub/lib/lib{s}.a", .{lib})));

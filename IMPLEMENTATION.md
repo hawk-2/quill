@@ -141,3 +141,9 @@ Next, start M3 with bounded source validation and synthetic PDF and EPUB ingesti
 Added a serial PDFium adapter for borrowed source bytes and one open page at a time. Callers own returned BGRA rasters, UTF-8 labels, glyphs and top-level object bounds. Missing labels and unreadable characters remain explicit. Device coordinates map through PDFium to account for rotation and cropping. Resource caps are explicit inputs. The worker must separately constrain native allocations and time.
 
 Local clean Debug regression build passed. Both PDFium build targets passed with 3/3 integration tests using synthetic unlabelled and Roman-labelled PDFs. Covered truncation, type and resource rejection, text, bounds, objects, rendered pixels and coordinate mapping. This does not establish ingestion readiness. Rights checks, isolated execution, inferred labels, region planning, semantic conversion, artifact writing and EPUB are outstanding.
+
+### M3 in progress — EPUB archive and package
+
+Added bounded in-memory OCF reads with libzip consistency checks, stored mimetype verification, cumulative inflated size and per-member caps. Local reference resolution allows legitimate parent references within the archive, rejects encoded separators and traversal, and never extracts files to disk. libxml2 uses NONET and NO_XXE. Container and package DTDs are rejected. The default first rootfile selects the rendition. Package metadata, manifest, navigation item and ordered spine are owned by one caller-released arena.
+
+Local Debug epub-test passed 8/8, including synthetic compressed archives, invalid paths, limits, wrong namespaces, DTD, missing idref and spine order independent of ZIP order. This checks package structure, not XHTML content or complete EPUB conformance. XML tree memory and parser time still need worker-level isolation.
