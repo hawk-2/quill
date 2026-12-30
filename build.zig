@@ -77,6 +77,8 @@ pub fn build(b: *std.Build) void {
     fixtures.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = suite })).step);
     test_step.dependOn(fixtures);
     const lexical = b.createModule(.{ .root_source_file = b.path("tests/integration/xapian.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    lexical.addImport("lexical", b.createModule(.{ .root_source_file = b.path("src/search/lexical.zig"), .target = target, .optimize = optimize }));
+    lexical.addCSourceFile(.{ .file = b.path("native/lexical.cpp"), .flags = &.{"-std=c++17"} });
     lexical.addIncludePath(b.path(".tools/xapian-build/include"));
     lexical.addIncludePath(b.path(".tools/xapian-core-1.4.27/include"));
     lexical.addCSourceFile(.{ .file = b.path("tests/integration/xapian.cpp"), .flags = &.{"-std=c++17"} });

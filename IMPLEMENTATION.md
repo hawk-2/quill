@@ -207,3 +207,9 @@ Debug zig build test passed 56/56 using independent compressed textbook and lite
 Implemented single-owner cosine indexes with configurable dimensions, precision, connectivity, expansion and row capacity. One-based keys reference the generation's node table. Reject nonfinite or degenerate embeddings. A successful snapshot seals the builder. Reload checks trusted digest, metadata, size and connectivity before queries. The caller must bound and authenticate artifact bytes before native loading.
 
 Local Debug usearch-test passed 2/2. Synthetic cosine ordering after reload was correct for float32, float16 and int8. This small ordering check does not establish ANN recall or production embedding quality.
+
+### M4 in progress — lexical candidate generation
+
+Implemented a narrow exception-translating C++ boundary for Xapian. Zig owns single-threaded builder and reader lifetimes, validates input lengths and enforces dense passage ordinals. Builders commit to local staging and compact to exclusive single-file Glass databases without renumbering. BM25 and quoted phrase queries use native Xapian tokenization and positions. No implicit wildcard expansion or application-supplied query language.
+
+Local Debug xapian-test passed 2/2 with real linking, compaction, reload, row count rejection, post-seal write rejection and phrase separation. Corpus-specific tokenization, math normalization and relevance evaluation remain open. No linked binary was distributed.
