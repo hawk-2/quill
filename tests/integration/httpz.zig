@@ -60,3 +60,178 @@ test "concurrent loopback connections preserve request-local query data" {
         try std.testing.expectEqualStrings(value, response[start + 4 .. used]);
     }
 }
+
+const backend = @import("backend");
+const Fixture = struct {
+    revoked: std.atomic.Value(bool) = .init(false),
+    stale: std.atomic.Value(bool) = .init(false),
+    reads: std.atomic.Value(usize) = .init(0),
+
+    fn get(ctx: *anyopaque) *Fixture {
+        return @ptrCast(@alignCast(ctx));
+    }
+    fn verify(_: *anyopaque, _: std.mem.Allocator, token: []const u8) !backend.auth.Identity {
+        if (!std.mem.eql(u8, token, "fixture")) return error.Unauthorized;
+        return .{ .uid = "personal-account", .provider = .google, .expires_at = std.math.maxInt(i64) };
+    }
+    fn membership(ctx: *anyopaque, _: std.mem.Allocator, uid: []const u8) !?backend.auth.Membership {
+        if (!std.mem.eql(u8, uid, "personal-account")) return null;
+        return .{ .state = if (get(ctx).revoked.load(.acquire)) .revoked else .approved };
+    }
+    fn current(_: *anyopaque, _: std.mem.Allocator, _: []const u8, id: [16]u8) !?backend.catalog.Publication {
+        if (id[15] != 1) return null;
+        var revision = id;
+        revision[15] = 2;
+        const artifact = backend.catalog.Artifact{ .bucket = "local", .object = "fixture", .generation = 9, .bytes = 8, .digest = .{1} ** 32 };
+        return .{ .document = id, .revision = revision, .title = "Study", .edition = "I", .artifact = artifact, .original = artifact, .search = artifact, .state = .unreviewed, .hunter_distribution = true, .original_display = true };
+    }
+    fn commit(_: *anyopaque, _: []const u8, _: ?backend.catalog.Expectation, _: backend.catalog.Publication) !void {
+        return error.ReadOnly;
+    }
+    fn read(ctx: *anyopaque, artifact: backend.catalog.Artifact, offset: u64, dst: []u8) !backend.artifacts.Store.Receipt {
+        const f = get(ctx);
+        _ = f.reads.fetchAdd(1, .monotonic);
+        @memcpy(dst, "abcdefgh"[offset..][0..dst.len]);
+        return .{ .generation = if (f.stale.load(.acquire)) 10 else artifact.generation, .offset = offset, .total = 8, .count = dst.len };
+    }
+};
+
+fn expectResponse(address: std.net.Address, path: []const u8, headers: []const u8, code: u16, needle: []const u8) !void {
+    const client = try std.net.tcpConnectToAddress(address);
+    defer client.close();
+    const timeout = std.posix.timeval{ .sec = 5, .usec = 0 };
+    try std.posix.setsockopt(client.handle, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, std.mem.asBytes(&timeout));
+    var req: [1024]u8 = undefined;
+    try client.writeAll(try std.fmt.bufPrint(&req, "GET {s} HTTP/1.1\r\nHost: localhost\r\n{s}Connection: close\r\n\r\n", .{ path, headers }));
+    var buf: [4096]u8 = undefined;
+    var n: usize = 0;
+    while (n < buf.len) {
+        const len = try client.read(buf[n..]);
+        if (len == 0) break;
+        n += len;
+        if (std.mem.indexOf(u8, buf[0..n], needle) != null) break;
+    }
+    const result = buf[0..n];
+    var status: [32]u8 = undefined;
+    try std.testing.expect(std.mem.startsWith(u8, result, try std.fmt.bufPrint(&status, "HTTP/1.1 {d} ", .{code})));
+    try std.testing.expect(std.mem.indexOf(u8, result, needle) != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "private, no-store, no-transform") != null);
+}
+
+test "authenticated catalog and revision ranges enforce revocation and object generation" {
+    var debug: std.heap.DebugAllocator(.{ .stack_trace_frames = 0, .thread_safe = true }) = .init;
+    defer std.testing.expect(debug.deinit() == .ok) catch @panic("server leak");
+    var f = Fixture{};
+    var app = backend.App{
+        .authority = .{ .context = &f, .verify = Fixture.verify, .membership = Fixture.membership },
+        .publications = .{ .context = &f, .current = Fixture.current, .commit = Fixture.commit },
+        .objects = .{ .context = &f, .read = Fixture.read },
+        .max_range = 4,
+    };
+    var server = try httpz.Server(*backend.App).init(debug.allocator(), .{ .address = .localhost(0), .workers = .{ .count = 1, .min_conn = 1, .max_conn = 8 }, .thread_pool = .{ .count = 2, .backlog = 8 } }, &app);
+    defer server.deinit();
+    try backend.App.routes(&server);
+    const listener = try server.listenInNewThread();
+    defer {
+        server.stop();
+        listener.join();
+    }
+    var address: std.net.Address = undefined;
+    var len: std.posix.socklen_t = @sizeOf(std.net.Address);
+    try std.posix.getsockname(server._listener orelse return error.ListenFailed, &address.any, &len);
+    const document = "/v1/documents/01900000000070008000000000000001";
+    const path = document ++ "/revisions/01900000000070008000000000000002/content";
+    const auth = "Authorization: Bearer fixture\r\n";
+    const range = auth ++ "Range: bytes=2-5\r\n";
+    try expectResponse(address, document, "", 401, "Unauthorized");
+    try expectResponse(address, document, auth, 200, "\"requires_original\":true");
+    try expectResponse(address, path, range, 206, "\r\n\r\ncdef");
+    try expectResponse(address, path, auth ++ "Range: bytes=0-6\r\n", 416, "BadRange");
+    try expectResponse(address, path, range ++ "If-Match: \"old\"\r\n", 412, "SourceChanged");
+    f.stale.store(true, .release);
+    try expectResponse(address, path, range, 412, "SourceChanged");
+    f.revoked.store(true, .release);
+    try expectResponse(address, path, range, 403, "Forbidden");
+    try std.testing.expectEqual(2, f.reads.load(.monotonic));
+}
+
+const MockGcs = struct {
+    version: []const u8 = "9007199254740993",
+    fn send(ctx: *anyopaque, _: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
+        const self: *MockGcs = @ptrCast(@alignCast(ctx));
+        try std.testing.expectEqual(.storage, r.service);
+        if (r.method == .POST) {
+            try std.testing.expectEqualStrings("/upload/storage/v1/b/private/o?uploadType=media&ifGenerationMatch=0&name=a%2Fb%20c", r.path);
+            try std.testing.expectEqualStrings("test", r.body.?);
+            const data =
+                \\{"bucket":"private","name":"a/b c","generation":"9007199254740993","size":"4"}
+            ;
+            return .{ .status = 200, .body = data };
+        }
+        try std.testing.expectEqualStrings("/storage/v1/b/private/o/a%2Fb%20c?alt=media&generation=9007199254740993&ifGenerationMatch=9007199254740993", r.path);
+        try std.testing.expectEqualStrings("bytes=1-2", r.range.?);
+        return .{ .status = 206, .body = "es", .range = "bytes 1-2/4", .generation = self.version };
+    }
+    fn noToken(_: *anyopaque, _: std.mem.Allocator) ![]const u8 {
+        return error.NoCredential;
+    }
+};
+
+test "GCS REST preconditions and generation checks preserve u64 precision" {
+    const a = std.testing.allocator;
+    var fixture = MockGcs{};
+    var adapter = backend.Gcs{ .allocator = a, .bucket = "private", .transport = .{ .context = &fixture, .send = MockGcs.send } };
+    const artifact = try adapter.create("a/b c", "test");
+    const store = adapter.store();
+    var dst: [2]u8 = undefined;
+    try store.range(artifact, 1, &dst);
+    try std.testing.expectEqualStrings("es", &dst);
+    fixture.version = "9007199254740994";
+    try std.testing.expectError(error.SourceChanged, store.range(artifact, 1, &dst));
+    try std.testing.expectError(error.BadRange, store.range(artifact, 3, &dst));
+    var http = std.http.Client{ .allocator = a };
+    defer http.deinit();
+    var client = backend.google.Client{ .http = &http, .credentials = &fixture, .accessToken = MockGcs.noToken };
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    try std.testing.expectError(error.NoCredential, client.transport().call(arena.allocator(), .{ .method = .GET, .service = .storage, .path = "/", .limit = 512 }));
+}
+
+test "Identity Platform checks issuer, expiry, provider and revocation without email policy" {
+    const TestLookup = struct {
+        response: []const u8,
+        status: u16 = 200,
+        fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            try std.testing.expectEqual(.identity, r.service);
+            try std.testing.expectEqualStrings("/v1/accounts:lookup?key=fixture", r.path);
+            const payload = try std.json.parseFromSliceLeaky(struct { idToken: []const u8 }, a, r.body.?, .{});
+            try std.testing.expect(std.mem.startsWith(u8, payload.idToken, "header."));
+            return .{ .status = self.status, .body = self.response };
+        }
+    };
+    const response =
+        \\{"users":[{"localId":"student","validSince":"10"}]}
+    ;
+    var backend_mock = TestLookup{ .response = response };
+    var provider = backend.IdentityPlatform{ .project = "quill", .api_key = "fixture", .transport = .{ .context = &backend_mock, .send = TestLookup.send } };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const claims =
+        \\{"sub":"student","aud":"quill","iss":"https://securetoken.google.com/quill","exp":30,"iat":12,"auth_time":10,"firebase":{"sign_in_provider":"google.com"}}
+    ;
+    var encoded: [512]u8 = undefined;
+    const token = try std.mem.concat(a, u8, &.{ "header.", std.base64.url_safe_no_pad.Encoder.encode(&encoded, claims), ".signature" });
+    try std.testing.expectEqualStrings("student", (try provider.verify(a, token, 20)).uid);
+    try std.testing.expectError(error.Unauthorized, provider.verify(a, token, 30));
+    provider.project = "another";
+    try std.testing.expectError(error.Unauthorized, provider.verify(a, token, 20));
+    provider.project = "quill";
+    backend_mock.response =
+        \\{"users":[{"localId":"student","validSince":"11"}]}
+    ;
+    try std.testing.expectError(error.Unauthorized, provider.verify(a, token, 20));
+    backend_mock.status = 400;
+    try std.testing.expectError(error.Unauthorized, provider.verify(a, token, 20));
+}

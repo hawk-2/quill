@@ -60,6 +60,10 @@ pub fn build(b: *std.Build) void {
     const httpz = b.dependency("httpz", opts).module("httpz");
     const integration = b.createModule(.{ .root_source_file = b.path("tests/integration/httpz.zig"), .target = target, .optimize = optimize, .link_libc = true });
     integration.addImport("httpz", httpz);
+    const backend = b.createModule(.{ .root_source_file = b.path("src/backend.zig"), .target = target, .optimize = optimize });
+    backend.addImport("quilldoc", core);
+    backend.addImport("httpz", httpz);
+    integration.addImport("backend", backend);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = integration })).step);
     const bench = b.createModule(.{ .root_source_file = b.path("tests/conformance/bench.zig"), .target = target, .optimize = optimize });
     bench.addImport("quilldoc", core);
