@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-M0 Linux build foundations, M1 native QuillDoc core and M2 access and tooling are implemented and locally tested. Hosted jobs passed for f37bac2 before M2. M2 verification covers Linux and Bun, including a worker and a loopback range server. Browser and mobile validation, CDN compatibility, representative performance comparisons and distribution clearance remain open. The chronological entries below record earlier checkpoints.
+The initial mandate through M2 is implemented. Linux x86_64 and Bun checks passed locally and on GitHub Actions at 816bfa0. Browser and mobile validation, CDN compatibility, representative performance comparisons and distribution clearance remain open. M3 deterministic ingestion is the next milestone. The chronological entries below record earlier checkpoints.
 
 ## Baseline and dependency order
 
@@ -129,3 +129,9 @@ M2 measurement. The exercise microbenchmark measured 20 reads and 2,856 bytes on
 CI follow-up. Run 52742991423 had one preparation failure on the zlib digest. Locally the official GitHub release and upstream archive matched the original pin. Preparation now tries those sources in order, holding both to the same digest. Tested rejection, fallback, failure cleanup and a fresh download compared with the original archive.
 
 M2 cache follow-up. With 32 slots and the same 16 KiB caller cache, both measured runs reduced repeat reads from 20 to zero. Warm median latency was 25.548 and 26.329 microseconds. Fixed metadata grows by 576 bytes on x86_64. See benchmarks/README.md for raw data and scope. Debug with native probes passed 57/57 plus the CLI checks. Bun lint, build and all three tests passed. A regression test clears the query arena before the second lookup to isolate the reader cache.
+
+## M2 verification and handoff
+
+Both jobs in [hosted run 52743630491](https://github.com/hawk-2/quill/actions/runs/52743630491) passed on 816bfa0. The pinned offline Linux build passed 54 combined tests, the Xapian and SymEngine probes, native/WASM parity and worker HTTP checks. The separate PDFium job passed. Local ReleaseSafe passed 49/49 and three CLI subprocess checks. The 57-test local Debug run includes the additional native library probes.
+
+Next, start M3 with bounded source validation and synthetic PDF and EPUB ingestion fixtures. Establish resource and process limits before handling imports, then add page geometry and printed labels, EPUB reading order, asset provenance and deterministic semantic conversion. Confirm outstanding library advisory applicability before production ingestion. Do not distribute Xapian-linked artifacts without clearing the licensing issue. Browser/device and ZIP comparison results remain unmeasured.
