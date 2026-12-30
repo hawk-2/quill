@@ -178,3 +178,56 @@ pub const Page = struct {
         return pt;
     }
 };
+pub const regions = @import("regions.zig");
+
+/// Namespace selection belongs to the edition. Repeated labels are valid and
+/// must not cause another physical page to be overwritten.
+pub const PrintedPage = struct {
+    ordinal: u32,
+    namespace: []const u8,
+    label: []const u8,
+    origin: enum { correction, metadata, margin },
+};
+
+/// Borrowed metadata and overrides must outlive the result. A margin candidate
+/// refers to caller-owned scratch and is never automatically human-verified.
+pub fn printedPage(ordinal: u32, namespace: []const u8, correction: ?[]const u8, metadata: ?[]const u8, height: f64, glyphs: []const Glyph, layout: []const regions.Line, scratch: *[16]u8) !?PrintedPage {
+    if (namespace.len == 0 or !std.unicode.utf8ValidateSlice(namespace)) return error.InvalidNamespace;
+    if (correction orelse metadata) |label| {
+        if (label.len == 0 or !std.unicode.utf8ValidateSlice(label)) return error.InvalidLabel;
+        return .{ .ordinal = ordinal, .namespace = namespace, .label = label, .origin = if (correction != null) .correction else .metadata };
+    }
+    if (height <= 0 or !std.math.isFinite(height)) return error.InvalidGeometry;
+    var candidate: ?[]const u8 = null;
+    outer: for (layout) |line| {
+        if (line.page != ordinal or line.first > line.end or line.end > glyphs.len) return error.InvalidLayout;
+        const box = line.bounds orelse continue;
+        if (box.bottom < 0 or box.top > height or (box.bottom < height * 0.9 and box.top > height * 0.1)) continue;
+        var buf: [16]u8 = undefined;
+        var len: usize = 0;
+        var trailing = false;
+        for (glyphs[line.first..line.end]) |glyph| {
+            const ch = glyph.scalar orelse continue :outer;
+            if (ch > 127) continue :outer;
+            const byte: u8 = @intCast(ch);
+            if (std.ascii.isWhitespace(byte)) {
+                if (len > 0) trailing = true;
+                continue;
+            }
+            if (trailing or len == buf.len) continue :outer;
+            if (std.ascii.isDigit(byte)) {
+                if (len > 0 and !std.ascii.isDigit(buf[0])) continue :outer;
+            } else if (std.mem.indexOfScalar(u8, "ivxlcdmIVXLCDM", byte) == null or (len > 0 and std.ascii.isDigit(buf[0]))) continue :outer;
+            buf[len] = byte;
+            len += 1;
+        }
+        if (len == 0) continue;
+        if (candidate) |prev| {
+            if (!std.mem.eql(u8, prev, buf[0..len])) return null;
+        } else {
+            @memcpy(scratch[0..len], buf[0..len]);
+            candidate = scratch[0..len];
+        }
+    }
+    return .{ .ordinal = ordinal, .namespace = namespace, .label = candidate orelse return null, .origin = .margin };
+}

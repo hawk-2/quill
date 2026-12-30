@@ -84,3 +84,64 @@ test "preserve Roman label independently from physical ordinal" {
     page.doc.limits.label_bytes = 5;
     try std.testing.expectError(error.LabelLimit, page.label(a));
 }
+
+test "regions own nonoverlapping lines across pages with stable bounded context" {
+    const a = std.testing.allocator;
+    const r = pdf.regions;
+    var glyphs: [10]pdf.Glyph = undefined;
+    for (&glyphs, "1.ab\r\nc2.d", 0..) |*g, ch, i| {
+        const x: f64 = if (i < 6) @floatFromInt(i * 5) else if (i == 6) 0 else @floatFromInt(100 + i * 5);
+        const y: f64 = if (i < 6) 100 else 80;
+        g.* = .{ .scalar = ch, .bounds = .{ .left = x, .right = x + 5, .bottom = y, .top = y + 10 } };
+    }
+    const first = try r.lines(a, 0, &glyphs, 3);
+    defer a.free(first);
+    try std.testing.expectEqual(3, first.len);
+    try std.testing.expectEqual(.exercise, first[0].boundary);
+    try std.testing.expectEqual(6, first[0].end);
+    try std.testing.expectEqual(.exercise, first[2].boundary);
+    try std.testing.expectError(error.LineLimit, r.lines(a, 0, &glyphs, 2));
+    const scan = try r.lines(a, 2, &.{}, 1);
+    defer a.free(scan);
+    try std.testing.expectEqual(.scan, scan[0].boundary);
+    const ordered = [_]r.Line{ first[0], first[1], first[2], .{ .page = 1, .first = 0, .end = 10, .bounds = null }, .{ .page = 1, .first = 10, .end = 20, .bounds = null }, scan[0] };
+    const source = [_]u8{1} ** 32;
+    var policy = r.Policy{ .target_lines = 2, .overlap = 1, .max_regions = 4 };
+    const result = try r.plan(a, source, &ordered, policy);
+    defer a.free(result);
+    try std.testing.expectEqual(4, result.len);
+    try std.testing.expectEqual(r.Range{ .start = 2, .end = 4 }, result[1].target);
+    try std.testing.expectEqual(r.Range{ .start = 1, .end = 5 }, result[1].context);
+    try std.testing.expect(result[2].continuation and !result[3].continuation);
+    policy.overlap = 0;
+    const again = try r.plan(a, source, &ordered, policy);
+    defer a.free(again);
+    var next: usize = 0;
+    for (result, again) |one, two| {
+        try std.testing.expectEqual(next, one.target.start);
+        next = one.target.end;
+        try std.testing.expectEqual(one.key, two.key);
+        try std.testing.expectEqual(two.target, two.context);
+    }
+    try std.testing.expectEqual(ordered.len, next);
+    policy.max_regions = 3;
+    try std.testing.expectError(error.RegionLimit, r.plan(a, source, &ordered, policy));
+}
+
+test "margin candidates defer to metadata and explicit corrections" {
+    var buf: [16]u8 = undefined;
+    const footer = pdf.Box{ .left = 40, .right = 45, .bottom = 2, .top = 8 };
+    const header = pdf.Box{ .left = 40, .right = 45, .bottom = 92, .top = 98 };
+    const glyphs = [_]pdf.Glyph{ .{ .scalar = 'i', .bounds = footer }, .{ .scalar = 'v', .bounds = footer }, .{ .scalar = '5', .bounds = header } };
+    const layout = [_]pdf.regions.Line{ .{ .page = 8, .first = 0, .end = 2, .bounds = footer }, .{ .page = 8, .first = 2, .end = 3, .bounds = header } };
+    const margin = (try pdf.printedPage(8, "front", null, null, 100, &glyphs, layout[0..1], &buf)).?;
+    try std.testing.expectEqualStrings("iv", margin.label);
+    try std.testing.expectEqual(.margin, margin.origin);
+    try std.testing.expect(try pdf.printedPage(8, "front", null, null, 100, &glyphs, &layout, &buf) == null);
+    const meta = (try pdf.printedPage(8, "front", null, "iv", 100, &glyphs, &layout, &buf)).?;
+    try std.testing.expectEqual(.metadata, meta.origin);
+    const fixed = (try pdf.printedPage(8, "appendix", "A-1", "iv", 100, &glyphs, &layout, &buf)).?;
+    try std.testing.expectEqualStrings("A-1", fixed.label);
+    try std.testing.expectEqualStrings("appendix", fixed.namespace);
+    try std.testing.expectEqual(.correction, fixed.origin);
+}
