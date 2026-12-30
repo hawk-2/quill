@@ -6,5 +6,5 @@
     "types": ["bun"],
     "noUncheckedIndexedAccess": true
   },
-  "include": ["tests/**/*.ts", "web/**/*.ts"]
+  "include": ["benchmarks/**/*.ts", "tests/**/*.ts", "web/**/*.ts"]
 }

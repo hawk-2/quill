@@ -42,12 +42,13 @@ fn run() !void {
         .rights = .{ .evidence = job.rights_evidence, .ingest = job.authorized_ingest },
     }, .{ .subject = job.uploader, .can_ingest = job.authorized_ingest }, snapshot, job.max_source_bytes);
     if (!std.mem.eql(u8, src.blake3, &registration.digest)) return error.SourceChanged;
-    const output = try a.alloc(u8, 256 << 20);
-    defer a.free(output);
-    const directory = try a.alloc(u8, 4 << 20);
-    defer a.free(directory);
-    const scratch = try a.alloc(u8, 128 << 20);
-    defer a.free(scratch);
+    // Reserve the fixed worker budget without eagerly touching every page in Debug.
+    const posix = std.posix;
+    const workspace = try posix.mmap(null, 388 << 20, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
+    defer posix.munmap(workspace);
+    const output = workspace[0 .. 256 << 20];
+    const directory = workspace[256 << 20 .. 260 << 20];
+    const scratch = workspace[260 << 20 ..];
     var w = q.writer.Writer{ .allocator = a, .output = output, .directory = directory, .document = try id(src.document_id), .revision = try id(src.revision_id) };
     const metadata = q.writer.Metadata{
         .title = job.work,

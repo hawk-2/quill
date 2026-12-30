@@ -191,3 +191,7 @@ Local Debug install, worker, native tests, CLI, Protobuf and conformance build p
 PDFium renders a device rectangle directly into a caller-owned BGRA buffer, with the full-page transform retained for source coordinate lookup. The crop test compares all rows to the same rectangle on the full page and verifies a doubled-resolution crop that fits the pixel cap where a full render would exceed it. EPUB path resolution has a Zig fuzz target with eight seed inputs.
 
 Debug native ingestion passed 21/21, including the seed corpus. This is not a sustained fuzz run. Bun build, typecheck and tests passed on the preceding worker batch (3 tests, 33 assertions). Hosted checks for 05c6873 started as run 52751876857.
+
+### M3 measurement — isolated process memory
+
+Hosted run 52751876857 passed both jobs for 05c6873. Added a strictly typed Bun benchmark and four raw CSVs under benchmarks. Each run validated the same synthetic draft across 101 worker processes. Corrected the initial CSV header to bytes per Bun's resourceUsage contract. In Debug the three fixed temporary allocations touched most of their memory even for one page. Switched them to one anonymous Linux mapping with the same bounded slices and explicit unmap. Maximum repeated child RSS fell from 422,002,688 to 30,564,352 bytes. See benchmarks/README.md for timings and limitations. Worker build, typecheck and lint passed.
