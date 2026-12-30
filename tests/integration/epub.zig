@@ -189,3 +189,71 @@ test "reject DTDs, wrong namespaces and dangling spine references" {
     defer a.free(bad);
     try std.testing.expectError(error.UnknownItem, readPackage(containerXml, bad));
 }
+
+fn parseChapter(data: []const u8, nodes: usize, depth: usize) !epub.Content {
+    const bytes = try fixture(&.{.{ .name = "OPS/chapter.xhtml", .data = data }});
+    defer a.free(bytes);
+    const archive = try epub.Archive.open(bytes, limits);
+    defer archive.close();
+    return epub.Content.read(archive, a, .{ .path = "OPS/chapter.xhtml", .media_type = "application/xhtml+xml" }, nodes, depth);
+}
+
+const start = "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'><body>";
+const end = "</body></html>";
+test "mixed XHTML retains anchors and drops active subtrees" {
+    var chapter = try parseChapter(start ++
+        "<nav><a href='#s'>Start</a></nav><section id='s'><p>A<em>B</em>C<script>bad</script><iframe>bad</iframe></p>" ++
+        "<aside epub:type='footnote' id='fn'>note</aside><img src='../picture.png' alt='map' onclick='bad'/>" ++
+        "<table><tr><td colspan='2'>value</td></tr></table></section>" ++ end, 32, 8);
+    defer chapter.deinit();
+    const nodes = chapter.nodes;
+    try std.testing.expectEqual(.navigation, nodes[1].kind);
+    try std.testing.expectEqualStrings("s", nodes[2].fragment.?);
+    try std.testing.expectEqual(4, chapter.anchors.get("s").?);
+    try std.testing.expectEqualStrings("A", nodes[6].text);
+    try std.testing.expectEqual(.emphasis, nodes[7].kind);
+    try std.testing.expectEqual(7, nodes[8].parent.?);
+    try std.testing.expectEqualStrings("C", nodes[9].text);
+    try std.testing.expectEqual(5, nodes[9].parent.?);
+    try std.testing.expectEqual(.footnote, nodes[chapter.anchors.get("fn").?].kind);
+    try std.testing.expectEqualStrings("picture.png", nodes[12].path.?);
+    try std.testing.expectEqualStrings("map", nodes[12].text);
+    try std.testing.expectEqual(2, nodes[15].colspan);
+    for (nodes) |node| try std.testing.expect(!std.mem.eql(u8, node.text, "bad"));
+}
+test "reject unsafe chapter links, duplicate anchors and excess structure" {
+    try std.testing.expectError(error.UnsafePath, parseChapter(start ++ "<img src='https://example.invalid/a'/>" ++ end, 4, 4));
+    try std.testing.expectError(error.DuplicateId, parseChapter(start ++ "<p id='p'/><p id='p'/>" ++ end, 4, 4));
+    try std.testing.expectError(error.DepthLimit, parseChapter(start ++ "<p>Hi</p>" ++ end, 4, 2));
+    try std.testing.expectError(error.NodeLimit, parseChapter(start ++ "<p>Hi</p>" ++ end, 2, 4));
+}
+
+test "allow bare HTML doctype and retain unsupported MathML as inert source" {
+    const prefix = "<math xmlns='http://www.w3.org/1998/Math/MathML' display='block'>";
+    var chapter = try parseChapter("<!DOCTYPE html>" ++ start ++ prefix ++
+        "<mfrac><msup><mi>x</mi><mn>2</mn></msup><msqrt><mn>3</mn></msqrt></mfrac></math>" ++
+        prefix ++ "<mi>\\input</mi></math>" ++ end, 16, 12);
+    defer chapter.deinit();
+    const good = chapter.nodes[1].equation.?;
+    try std.testing.expect(good.display);
+    try std.testing.expectEqualStrings("\\frac{{x}^{2}}{\\sqrt{3}}", good.latex.?);
+    const bad = chapter.nodes[2].equation.?;
+    try std.testing.expect(bad.latex == null);
+    try std.testing.expect(std.mem.indexOf(u8, bad.source, "\\input") != null);
+    try std.testing.expectError(error.Doctype, parseChapter("<!DOCTYPE html [<!ENTITY a 'test'>]>" ++ start ++ end, 16, 12));
+}
+
+test "equal image assets from different paths have a shared content key" {
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg'><circle r='1'/></svg>";
+    const bytes = try fixture(&.{ .{ .name = "a.svg", .data = svg }, .{ .name = "b.svg", .data = svg } });
+    defer a.free(bytes);
+    const archive = try epub.Archive.open(bytes, limits);
+    defer archive.close();
+    const first = try epub.Asset.extract(a, archive, .{ .path = "a.svg", .media_type = "image/svg+xml" });
+    defer a.free(first.bytes);
+    const second = try epub.Asset.extract(a, archive, .{ .path = "b.svg", .media_type = "image/svg+xml" });
+    defer a.free(second.bytes);
+    try std.testing.expectEqualStrings(svg, first.bytes);
+    try std.testing.expectEqual(first.hash, second.hash);
+    try std.testing.expectError(error.UnsupportedAsset, epub.Asset.extract(a, archive, .{ .path = "a.svg", .media_type = "text/html" }));
+}

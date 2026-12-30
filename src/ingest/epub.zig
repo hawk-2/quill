@@ -173,7 +173,9 @@ const Xml = struct {
         const flags = c.XML_PARSE_NONET | c.XML_PARSE_NO_XXE | c.XML_PARSE_NOERROR | c.XML_PARSE_NOWARNING;
         const doc = c.xmlReadMemory(bytes.ptr, @intCast(bytes.len), null, null, flags) orelse return error.InvalidXml;
         errdefer c.xmlFreeDoc(doc);
-        if (doc.*.intSubset != null or doc.*.extSubset != null) return error.Doctype;
+        if (doc.*.extSubset != null) return error.Doctype;
+        const dtd = doc.*.intSubset;
+        if (dtd != null and (!equal(u8, ns, html) or !equal(u8, std.mem.span(dtd.*.name), "html") or dtd.*.children != null or dtd.*.SystemID != null or dtd.*.ExternalID != null)) return error.Doctype;
         const root = c.xmlDocGetRootElement(doc);
         if (!is(root, ns, name)) return error.InvalidRoot;
         return .{ .doc = doc, .root = root };
@@ -268,5 +270,259 @@ pub const Package = struct {
         }
         if (spine.items.len == 0) return error.InvalidSpine;
         return .{ .arena = arena, .path = path, .title = title, .language = language, .identifier = identifier orelse return error.MissingIdentifier, .manifest = items, .navigation = nav, .spine = spine.items };
+    }
+};
+
+const html = "http://www.w3.org/1999/xhtml";
+const epub_ns = "http://www.idpf.org/2007/ops";
+const mathml = "http://www.w3.org/1998/Math/MathML";
+
+pub const Element = struct {
+    pub const Kind = enum {
+        body,
+        section,
+        heading,
+        paragraph,
+        quotation,
+        verse,
+        dialogue,
+        footnote,
+        figure,
+        caption,
+        image,
+        table,
+        row,
+        cell,
+        navigation,
+        link,
+        ordered_list,
+        list,
+        item,
+        emphasis,
+        strong,
+        code,
+        superscript,
+        subscript,
+        br,
+        text,
+        group,
+        math,
+    };
+    parent: ?usize,
+    kind: Kind,
+    id: ?[]const u8 = null,
+    text: []const u8 = "",
+    path: ?[]const u8 = null,
+    fragment: ?[]const u8 = null,
+    colspan: u16 = 1,
+    rowspan: u16 = 1,
+    equation: ?Equation = null,
+};
+
+const tags = std.StaticStringMap(Element.Kind).initComptime(.{
+    .{ "body", .body },       .{ "section", .section },      .{ "article", .section },
+    .{ "h1", .heading },      .{ "h2", .heading },           .{ "h3", .heading },
+    .{ "h4", .heading },      .{ "h5", .heading },           .{ "h6", .heading },
+    .{ "p", .paragraph },     .{ "blockquote", .quotation }, .{ "q", .quotation },
+    .{ "pre", .verse },       .{ "figure", .figure },        .{ "figcaption", .caption },
+    .{ "img", .image },       .{ "table", .table },          .{ "tr", .row },
+    .{ "th", .cell },         .{ "td", .cell },              .{ "nav", .navigation },
+    .{ "a", .link },          .{ "ol", .ordered_list },      .{ "ul", .list },
+    .{ "li", .item },         .{ "em", .emphasis },          .{ "i", .emphasis },
+    .{ "b", .strong },        .{ "strong", .strong },        .{ "code", .code },
+    .{ "sup", .superscript }, .{ "sub", .subscript },        .{ "br", .br },
+});
+
+fn optionalAttr(a: Allocator, node: Node, key: [:0]const u8) !?[]const u8 {
+    return attr(a, node, key) catch |err| switch (err) {
+        error.MissingValue => null,
+        else => return err,
+    };
+}
+
+fn kindOf(n: Node) ?Element.Kind {
+    if (is(n, mathml, "math")) return .math;
+    if (n.*.ns == null or n.*.ns.*.href == null or !equal(u8, std.mem.span(n.*.ns.*.href), html)) return null;
+    const name = std.mem.span(n.*.name);
+    for ([_][]const u8{ "script", "style", "object", "iframe", "embed", "template", "form", "canvas", "audio", "video", "noscript" }) |blocked| if (equal(u8, name, blocked)) return null;
+    const roles = c.xmlGetNsProp(n, "type", epub_ns);
+    if (roles != null) {
+        defer c.xmlFree.?(roles);
+        var parts = std.mem.tokenizeAny(u8, std.mem.span(roles), " \r\n\t");
+        while (parts.next()) |role| {
+            if (equal(u8, role, "footnote") or equal(u8, role, "endnote")) return .footnote;
+            if (equal(u8, role, "verse") or equal(u8, role, "poem")) return .verse;
+            if (equal(u8, role, "dialogue")) return .dialogue;
+        }
+    }
+    return tags.get(name) orelse .group;
+}
+
+fn span(a: Allocator, n: Node, key: [:0]const u8) !u16 {
+    const s = (try optionalAttr(a, n, key)) orelse return 1;
+    for (s) |ch| if (!std.ascii.isDigit(ch)) return error.InvalidSpan;
+    const value = std.fmt.parseInt(u16, s, 10) catch return error.InvalidSpan;
+    if (value == 0) return error.InvalidSpan;
+    return value;
+}
+
+/// Preorder nodes retain mixed-content ordering. No source markup is executable.
+pub const Content = struct {
+    arena: std.heap.ArenaAllocator,
+    path: []const u8,
+    nodes: []const Element,
+    anchors: std.StringHashMapUnmanaged(usize),
+
+    pub fn deinit(self: *Content) void {
+        self.arena.deinit();
+        self.* = undefined;
+    }
+
+    pub fn read(archive: Archive, allocator: Allocator, item: Item, max_nodes: usize, max_depth: usize) !Content {
+        if (!equal(u8, item.media_type, "application/xhtml+xml")) return error.UnsupportedContent;
+        const xml = try Xml.parse(archive, allocator, item.path, html, "html");
+        defer xml.close();
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        const path = try a.dupe(u8, item.path);
+        var nodes: std.ArrayList(Element) = .empty;
+        var anchors: std.StringHashMapUnmanaged(usize) = .empty;
+        const body = try child(xml.root, html, "body");
+        var n = body;
+        var parent: ?usize = null;
+        var depth: usize = 1;
+        while (true) {
+            if (depth > max_depth) return error.DepthLimit;
+            const kind: ?Element.Kind = switch (n.*.type) {
+                c.XML_ELEMENT_NODE => kindOf(n),
+                c.XML_TEXT_NODE, c.XML_CDATA_SECTION_NODE => .text,
+                else => null,
+            };
+            if (kind) |k| {
+                if (nodes.items.len >= max_nodes) return error.NodeLimit;
+                var element = Element{ .parent = parent, .kind = k };
+                if (k == .text) {
+                    element.text = try a.dupe(u8, std.mem.span(n.*.content));
+                } else {
+                    element.id = try optionalAttr(a, n, "id");
+                    if (element.id) |id| {
+                        const entry = try anchors.getOrPut(a, id);
+                        if (entry.found_existing) return error.DuplicateId;
+                        entry.value_ptr.* = nodes.items.len;
+                    }
+                }
+                switch (k) {
+                    .math => element.equation = try Equation.read(a, n, max_depth - depth + 1),
+                    .cell => {
+                        element.colspan = try span(a, n, "colspan");
+                        element.rowspan = try span(a, n, "rowspan");
+                    },
+                    .link, .image => {
+                        if (try optionalAttr(a, n, if (k == .image) "src" else "href")) |ref| {
+                            const cut = std.mem.indexOfScalar(u8, ref, '#') orelse ref.len;
+                            element.path = if (cut == 0) path else try resolve(a, path, ref[0..cut], archive.limits.depth);
+                            if (cut < ref.len) element.fragment = ref[cut + 1 ..];
+                        }
+                        if (k == .image) {
+                            if (element.path == null) return error.MissingValue;
+                            element.text = (try optionalAttr(a, n, "alt")) orelse "";
+                        }
+                    },
+                    else => {},
+                }
+                try nodes.append(a, element);
+                if (n.*.children != null and k != .math and k != .image) {
+                    parent = nodes.items.len - 1;
+                    depth += 1;
+                    n = n.*.children;
+                    continue;
+                }
+            }
+            while (n != body and n.*.next == null) {
+                n = n.*.parent;
+                parent = nodes.items[parent.?].parent;
+                depth -= 1;
+            }
+            if (n == body) break;
+            n = n.*.next;
+        }
+        return .{ .arena = arena, .path = path, .nodes = nodes.items, .anchors = anchors };
+    }
+};
+
+pub const Equation = struct {
+    /// Inert XML only. Keep the archive for exact source bytes and inherited namespaces.
+    source: []const u8,
+    display: bool,
+    latex: ?[]const u8,
+
+    fn read(a: Allocator, n: Node, depth: usize) !Equation {
+        const buf = c.xmlBufferCreate() orelse return error.OutOfMemory;
+        defer c.xmlBufferFree(buf);
+        const len = c.xmlNodeDump(buf, n.*.doc, n, 0, 0);
+        if (len < 0) return error.InvalidXml;
+        const source = try a.dupe(u8, c.xmlBufferContent(buf)[0..@intCast(len)]);
+        const display = equal(u8, (try optionalAttr(a, n, "display")) orelse "inline", "block");
+        var out: std.ArrayList(u8) = .empty;
+        const supported = try convert(a, n, &out, @min(depth, 32));
+        return .{ .source = source, .display = display, .latex = if (supported and out.items.len != 0) out.items else null };
+    }
+
+    fn convert(a: Allocator, n: Node, out: *std.ArrayList(u8), depth: usize) Allocator.Error!bool {
+        if (depth == 0) return false;
+        if (is(n, mathml, "mi") or is(n, mathml, "mn") or is(n, mathml, "mo")) {
+            const token = n.*.children;
+            if (token == null or token.*.next != null or token.*.type != c.XML_TEXT_NODE) return false;
+            const value = std.mem.trim(u8, std.mem.span(token.*.content), " \t\n\r");
+            if (value.len == 0) return false;
+            if (is(n, mathml, "mi")) {
+                if (value.len != 1 or !std.ascii.isAlphabetic(value[0])) return false;
+            } else if (is(n, mathml, "mn")) {
+                for (value) |ch| if (!std.ascii.isDigit(ch) and ch != '.') return false;
+            } else if (value.len != 1 or std.mem.indexOfScalar(u8, "+-*/=(),<>", value[0]) == null) return false;
+            try out.appendSlice(a, value);
+            return true;
+        }
+        const frac = is(n, mathml, "mfrac");
+        const sup = is(n, mathml, "msup");
+        const sub = is(n, mathml, "msub");
+        const sqrt = is(n, mathml, "msqrt");
+        const pair = frac or sup or sub;
+        if (!pair and !sqrt and !is(n, mathml, "math") and !is(n, mathml, "mrow")) return false;
+        if (frac and n.*.properties != null) return false;
+        if (frac) try out.appendSlice(a, "\\frac");
+        if (sqrt) try out.appendSlice(a, "\\sqrt{");
+        var count: usize = 0;
+        var node = n.*.children;
+        while (node != null) : (node = node.*.next) {
+            if (node.*.type == c.XML_COMMENT_NODE) continue;
+            if (node.*.type == c.XML_TEXT_NODE and std.mem.trim(u8, std.mem.span(node.*.content), " \r\n\t").len == 0) continue;
+            if (pair and count >= 2) return false;
+            if (count == 1 and (sub or sup)) try out.append(a, if (sub) '_' else '^');
+            if (pair) try out.append(a, '{');
+            if (!try convert(a, node, out, depth - 1)) return false;
+            if (pair) try out.append(a, '}');
+            count += 1;
+        }
+        if (sqrt) try out.append(a, '}');
+        return if (pair) count == 2 else count > 0;
+    }
+};
+
+/// Source-derived bytes only. Media declarations are untrusted and must be
+/// checked against a decoder before display, including for raster images.
+pub const Asset = struct {
+    bytes: []u8,
+    hash: [32]u8,
+
+    pub fn extract(a: Allocator, archive: Archive, item: Item) !Asset {
+        if (!std.mem.startsWith(u8, item.media_type, "image/") or item.media_type.len == 6) return error.UnsupportedAsset;
+        const bytes = try archive.read(a, item.path);
+        errdefer a.free(bytes);
+        if (bytes.len == 0) return error.EmptyAsset;
+        var hash: [32]u8 = undefined;
+        std.crypto.hash.Blake3.hash(bytes, &hash, .{});
+        return .{ .bytes = bytes, .hash = hash };
     }
 };
