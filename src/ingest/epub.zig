@@ -169,6 +169,10 @@ const Xml = struct {
     fn parse(archive: Archive, a: Allocator, path: []const u8, ns: []const u8, name: []const u8) !Xml {
         const bytes = try archive.read(a, path);
         defer a.free(bytes);
+        return decode(bytes, ns, name);
+    }
+
+    fn decode(bytes: []const u8, ns: []const u8, name: []const u8) !Xml {
         if (bytes.len > std.math.maxInt(c_int)) return error.InflationLimit;
         const flags = c.XML_PARSE_NONET | c.XML_PARSE_NO_XXE | c.XML_PARSE_NOERROR | c.XML_PARSE_NOWARNING;
         const doc = c.xmlReadMemory(bytes.ptr, @intCast(bytes.len), null, null, flags) orelse return error.InvalidXml;
@@ -379,8 +383,15 @@ pub const Content = struct {
     }
 
     pub fn read(archive: Archive, allocator: Allocator, item: Item, max_nodes: usize, max_depth: usize) !Content {
+        const bytes = try archive.read(allocator, item.path);
+        defer allocator.free(bytes);
+        return decode(bytes, archive.limits, allocator, item, max_nodes, max_depth);
+    }
+
+    pub fn decode(bytes: []const u8, limits: Limits, allocator: Allocator, item: Item, max_nodes: usize, max_depth: usize) !Content {
+        if (bytes.len > limits.member) return error.InflationLimit;
         if (!equal(u8, item.media_type, "application/xhtml+xml")) return error.UnsupportedContent;
-        const xml = try Xml.parse(archive, allocator, item.path, html, "html");
+        const xml = try Xml.decode(bytes, html, "html");
         defer xml.close();
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
@@ -421,7 +432,7 @@ pub const Content = struct {
                     .link, .image => {
                         if (try optionalAttr(a, n, if (k == .image) "src" else "href")) |ref| {
                             const cut = std.mem.indexOfScalar(u8, ref, '#') orelse ref.len;
-                            element.path = if (cut == 0) path else try resolve(a, path, ref[0..cut], archive.limits.depth);
+                            element.path = if (cut == 0) path else try resolve(a, path, ref[0..cut], limits.depth);
                             if (cut < ref.len) element.fragment = ref[cut + 1 ..];
                         }
                         if (k == .image) {

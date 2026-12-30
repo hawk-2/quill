@@ -115,6 +115,13 @@ pub fn build(b: *std.Build) void {
     ocf.addIncludePath(b.path(".tools/epub/include"));
     ocf.addIncludePath(b.path(".tools/epub/include/libxml2"));
     epub.addImport("epub", ocf);
+    const epub_import = b.createModule(.{ .root_source_file = b.path("src/ingest/epub_import.zig"), .target = target, .optimize = optimize });
+    epub_import.addImport("epub", ocf);
+    epub_import.addImport("quilldoc", core);
+    epub_import.addImport("pack", pack);
+    epub.addImport("epub_import", epub_import);
+    epub.addImport("pack", pack);
+    epub.addImport("quilldoc", core);
     epub.addIncludePath(b.path(".tools/epub/include"));
     epub.addIncludePath(b.path(".tools/epub/include/libxml2"));
     for ([_][]const u8{ "zip", "xml2", "z" }) |lib| epub.addObjectFile(b.path(b.fmt(".tools/epub/lib/lib{s}.a", .{lib})));

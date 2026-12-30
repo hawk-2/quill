@@ -257,3 +257,43 @@ test "equal image assets from different paths have a shared content key" {
     try std.testing.expectEqual(first.hash, second.hash);
     try std.testing.expectError(error.UnsupportedAsset, epub.Asset.extract(a, archive, .{ .path = "a.svg", .media_type = "text/html" }));
 }
+
+test "registered EPUB becomes a searchable revision with cross-chapter references" {
+    const q = @import("quilldoc");
+    const pack = @import("pack");
+    const ingest = @import("epub_import");
+    const chapter = start ++ "<p id='p'>Study <strong>Quill</strong></p><table><tr><td>cell</td></tr></table>" ++ end;
+    const nav = start ++ "<nav><a href='../b.xhtml#p'>Go</a></nav>" ++ end;
+    const bytes = try fixture(&.{
+        .{ .name = "META-INF/container.xml", .data = containerXml },
+        .{ .name = "OPS/book.opf", .data = packageXml },
+        .{ .name = "OPS/a.xhtml", .data = nav },
+        .{ .name = "b.xhtml", .data = chapter },
+    });
+    defer a.free(bytes);
+    const object = pack.source.Snapshot{ .name = "book", .generation = 2, .bytes = bytes };
+    const reg = try pack.source.Registration.register(.{ .work = "Test", .edition = "I", .filename = "test.epub", .registered_ms = 1, .rights = .{ .evidence = "fixture", .ingest = true } }, .{ .subject = "test", .can_ingest = true }, object, limits.bytes);
+    var ids: [8]ingest.Identity = undefined;
+    for (&ids, 1..) |*item, i| item.* = .{ .id = .{ 1, 0, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, @intCast(i) } };
+    ids[2].passage = "chapter/p";
+    const metadata = q.writer.Metadata{ .title = "", .authors = &.{}, .root = ids[0].id, .edition = "I", .language = "", .rights = "Synthetic", .indexes = undefined, .sources = &.{} };
+    var dir: [4096]u8 = undefined;
+    var output: [8192]u8 = undefined;
+    const scratch = try a.alloc(u8, 4 << 20);
+    defer a.free(scratch);
+    var w = q.writer.Writer{ .output = &output, .allocator = a, .directory = &dir, .document = .{ 1, 0, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 12 }, .revision = .{ 1, 0, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 13 } };
+    const file = try ingest.convert(&w, reg, object, metadata, &ids, .{ .archive = limits, .elements = 64, .depth = 12 }, scratch, .{});
+    var reader = try q.reader.Reader.open(a, q.reader.Source.bytes(file), .{}, &.{});
+    defer reader.deinit();
+    const memory = try a.alloc(u8, 1 << 20);
+    defer a.free(memory);
+    var query = try q.query.Query.init(&reader, memory, scratch, .{});
+    const spans = try query.passage("chapter/p");
+    try std.testing.expectEqualStrings("Study Quill", spans[0].text());
+    const navigation = try query.node(ids[7].id);
+    try std.testing.expectEqualStrings("Go", navigation.text);
+    const fields = try q.schema.Fields.parse(try q.cbor.parse(navigation.payload), 0xfe);
+    var runs = (try fields.get(7, .array)).children();
+    const link = try q.schema.Fields.parse(try runs.next(), 0x1e);
+    try std.testing.expectEqual(ids[2].id, try link.id(4));
+}
