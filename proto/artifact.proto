@@ -46,3 +46,23 @@ message PrintedPage {
   string namespace = 1;
   string correction = 2;
 }
+
+// One access-scoped, immutable document shard. The BLAKE3 of the encoded
+// manifest is its generation key. Row N occupies node_ids[(N-1)*16..N*16].
+message SearchShard {
+  uint32 version = 1;
+  bytes document_id = 2;
+  bytes revision_id = 3;
+  bytes audience_digest = 4;
+  bytes document_digest = 5;
+  bytes lexical_digest = 6;
+  bytes vector_digest = 7;
+  bytes node_ids = 8;
+  string embedding_model = 9;
+  uint32 dimensions = 10;
+  string precision = 11;
+  uint32 connectivity = 12;
+  uint32 expansion_add = 13;
+  uint32 expansion_search = 14;
+  bytes input_digest = 15;
+}

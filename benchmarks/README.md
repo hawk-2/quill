@@ -42,3 +42,18 @@ Zig 0.15.2, AMD EPYC 9V74 guest with two CPUs of quota, shared load. Before runs
 | after 2 | 78.61 | 19.00 | 39.69 | 60.50 | 44.36 | 30564352 |
 
 The worker reserves the same 388 MiB of address space in both cases. Avoiding eager initialization reduced resident memory on this tiny input. Concurrent build activity and variable guest load limit timing comparisons. These measurements do not predict production throughput, ReleaseSafe behavior or large-book memory use.
+
+## USearch recall
+
+Run `zig build bench-vector -Doptimize=ReleaseSafe` twice after the native USearch build. Zig 0.15.2 on the same AMD EPYC 9V74 guest, two CPU quota, one serial caller. Seed 12345 generates 1,024 vectors of dimension 32 and 101 independent queries. Exact f64 cosine over the f32 inputs supplies the ten nearest keys. USearch uses cosine with connectivity 16 and expansions 64 and 40. Load time includes digest verification and in-memory reconstruction. The CSV records iteration zero separately. The following statistics use queries 1–100 with nearest-rank percentiles. Query times exclude exact scoring. Throughput divides query count by summed search time.
+
+| Run | Recall@10 | Bytes | Load ms | p50 µs | p95 µs | p99 µs | Queries/s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| float32 1 | .989 | 283332 | 1.552 | 18.627 | 31.957 | 261.826 | 37788 |
+| float32 2 | .989 | 283332 | .668 | 18.457 | 25.908 | 99.327 | 40996 |
+| float16 1 | .989 | 217796 | 1.143 | 18.317 | 57.595 | 147.467 | 41404 |
+| float16 2 | .989 | 217796 | .579 | 18.106 | 20.150 | 47.711 | 52793 |
+| int8 1 | .954 | 185028 | .823 | 18.818 | 41.171 | 119.407 | 42678 |
+| int8 2 | .954 | 185028 | .485 | 20.090 | 243.950 | 995.749 | 15450 |
+
+Synthetic nearest-neighbor recall cannot predict curriculum relevance or the optimal precision for Vertex embeddings. Tail times varied significantly on the shared guest.

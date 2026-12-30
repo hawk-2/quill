@@ -77,7 +77,8 @@ pub fn build(b: *std.Build) void {
     fixtures.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = suite })).step);
     test_step.dependOn(fixtures);
     const lexical = b.createModule(.{ .root_source_file = b.path("tests/integration/xapian.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
-    lexical.addImport("lexical", b.createModule(.{ .root_source_file = b.path("src/search/lexical.zig"), .target = target, .optimize = optimize }));
+    const postings = b.createModule(.{ .root_source_file = b.path("src/search/lexical.zig"), .target = target, .optimize = optimize });
+    lexical.addImport("lexical", postings);
     lexical.addCSourceFile(.{ .file = b.path("native/lexical.cpp"), .flags = &.{"-std=c++17"} });
     lexical.addIncludePath(b.path(".tools/xapian-build/include"));
     lexical.addIncludePath(b.path(".tools/xapian-core-1.4.27/include"));
@@ -118,6 +119,10 @@ pub fn build(b: *std.Build) void {
     const vectors = b.createModule(.{ .root_source_file = b.path("src/search/vector.zig"), .target = target, .optimize = optimize, .link_libc = true });
     vectors.addIncludePath(b.path(".tools/USearch-2.21.0/c"));
     vector.addImport("vector", vectors);
+    const vector_bench = b.createModule(.{ .root_source_file = b.path("benchmarks/vector.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    vector_bench.addImport("vector", vectors);
+    vector_bench.addObjectFile(b.path(".tools/usearch-build/libusearch_static_c.a"));
+    b.step("bench-vector", "Compare synthetic USearch results against exact cosine").dependOn(&b.addRunArtifact(b.addExecutable(.{ .name = "bench-vector", .root_module = vector_bench })).step);
     vector.addIncludePath(b.path(".tools/USearch-2.21.0/c"));
     vector.addObjectFile(b.path(".tools/usearch-build/libusearch_static_c.a"));
     b.step("usearch-test", "Check static USearch C API").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = vector })).step);
@@ -149,6 +154,17 @@ pub fn build(b: *std.Build) void {
     protoc.addFileArg(b.path("proto/artifact.proto"));
     const contracts = b.createModule(.{ .root_source_file = bindings.path(b, "quill/v1.pb.zig"), .target = target, .optimize = optimize });
     contracts.addImport("protobuf", b.createModule(.{ .root_source_file = protobuf.path("src/protobuf.zig") }));
+    const shard = b.createModule(.{ .root_source_file = b.path("src/search/shard.zig"), .target = target, .optimize = optimize });
+    shard.addImport("quill_proto", contracts);
+    shard.addImport("rank", rank);
+    shard.addImport("vector", vectors);
+    shard.addImport("lexical", postings);
+    shard.addImport("quilldoc", core);
+    lexical.addImport("shard", shard);
+    lexical.addImport("vector", vectors);
+    lexical.addAnonymousImport("book", .{ .root_source_file = b.path("tests/conformance/compressed.quilldoc") });
+    lexical.addImport("quilldoc", core);
+    lexical.addObjectFile(b.path(".tools/usearch-build/libusearch_static_c.a"));
     const worker = b.createModule(.{ .root_source_file = b.path("src/worker/ingest.zig"), .target = target, .optimize = optimize, .link_libc = true });
     worker.addImport("quill_proto", contracts);
     worker.addImport("quilldoc", core);
