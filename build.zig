@@ -138,6 +138,18 @@ pub fn build(b: *std.Build) void {
     protoc.addFileArg(b.path("proto/artifact.proto"));
     const contracts = b.createModule(.{ .root_source_file = bindings.path(b, "quill/v1.pb.zig"), .target = target, .optimize = optimize });
     contracts.addImport("protobuf", b.createModule(.{ .root_source_file = protobuf.path("src/protobuf.zig") }));
+    const worker = b.createModule(.{ .root_source_file = b.path("src/worker/ingest.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    worker.addImport("quill_proto", contracts);
+    worker.addImport("quilldoc", core);
+    worker.addImport("pack", pack);
+    worker.addImport("pdf", parser);
+    worker.addImport("pdf_import", pdf_import);
+    worker.addImport("epub_import", epub_import);
+    worker.addObjectFile(b.path(".tools/pdfium/out/Release/obj/libpdfium.a"));
+    worker.addObjectFile(b.path(".tools/pdfium/out/Release/libstdc++.so"));
+    for ([_][]const u8{ "zip", "xml2", "z" }) |lib| worker.addObjectFile(b.path(b.fmt(".tools/epub/lib/lib{s}.a", .{lib})));
+    const ingest = b.addExecutable(.{ .name = "quill-ingest", .root_module = worker, .use_llvm = true, .use_lld = true });
+    b.step("ingest", "Build isolated draft ingestion worker").dependOn(&b.addInstallArtifact(ingest, .{}).step);
     const interop = b.createModule(.{ .root_source_file = b.path("tests/integration/protobuf.zig"), .target = target, .optimize = optimize });
     interop.addImport("quill_proto", contracts);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = interop })).step);

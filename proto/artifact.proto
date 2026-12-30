@@ -10,3 +10,39 @@ message DocumentArtifact {
   uint64 generation = 5;
   bytes blake3 = 6;
 }
+
+// Trusted catalog decision for a single immutable input. This message is
+// internal only and never accepted from an upload or public request.
+message IngestDraft {
+  DocumentArtifact source = 1;
+  string work = 2;
+  string edition = 3;
+  string filename = 4;
+  string uploader = 5;
+  int64 registered_ms = 6;
+  string rights_evidence = 7;
+  bool authorized_ingest = 8;
+  string rights_statement = 9;
+  string language = 10;
+  repeated string authors = 11;
+  repeated NodeIdentity nodes = 12;
+  repeated PrintedPage pages = 13;
+  uint64 max_source_bytes = 14;
+  uint32 max_pages = 15;
+  uint32 max_entries = 16;
+  uint64 max_inflated_bytes = 17;
+  uint32 max_depth = 18;
+  string translation = 19;
+  string abridgment = 20;
+}
+
+// Preorder includes the root. Simple PDF drafts use boundary/paragraph pairs.
+message NodeIdentity {
+  bytes id = 1;
+  string passage = 2;
+}
+
+message PrintedPage {
+  string namespace = 1;
+  string correction = 2;
+}

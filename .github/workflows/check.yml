@@ -59,5 +59,7 @@ jobs:
         run: |
           bash native/offline.sh bash -euo pipefail <<'CHECKS'
           bash native/pdfium.sh
-          zig build pdfium-test --summary all
+          bash native/epub.sh
+          zig build install pdfium-test ingest --summary all
           CHECKS
+      - run: bash tests/integration/worker.sh

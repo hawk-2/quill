@@ -1,0 +1,32 @@
+source {
+  document_id: "\001\220\000\000\000\000p\000\200\000\000\000\000\000\000\001"
+  revision_id: "\001\220\000\000\000\000p\000\200\000\000\000\000\000\000\002"
+  bucket: "local"
+  object_name: "roman"
+  generation: 1
+  blake3: "\327\365%\t\'\266|S\257H6\221\252\010\210\267\267\235\275\rpHK:r\206\241\272\332\324N\256"
+}
+work: "Quill"
+edition: "I"
+filename: "roman.pdf"
+uploader: "fixture"
+registered_ms: 1
+rights_evidence: "synthetic"
+authorized_ingest: true
+rights_statement: "Synthetic fixture"
+language: "en"
+nodes {
+  id: "\001\220\000\000\000\000p\000\200\000\000\000\000\000\000\003"
+}
+nodes {
+  id: "\001\220\000\000\000\000p\000\200\000\000\000\000\000\000\004"
+}
+nodes {
+  id: "\001\220\000\000\000\000p\000\200\000\000\000\000\000\000\005"
+}
+pages {
+  namespace: "front"
+}
+max_source_bytes: 4096
+max_pages: 1
+max_depth: 32
