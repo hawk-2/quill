@@ -251,6 +251,8 @@ const FirestoreFixture = struct {
     active: bool = false,
     aborted: usize = 0,
     commits: usize = 0,
+    definition: ?backend.jobs.Input = null,
+    job: ?[]const u8 = null,
 
     fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
         const self: *FirestoreFixture = @ptrCast(@alignCast(ctx));
@@ -270,6 +272,15 @@ const FirestoreFixture = struct {
             const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
             try std.testing.expectEqualStrings("a+/=", value.object.get("transaction").?.string);
             const writes = value.object.get("writes").?.array.items;
+            if (self.definition != null) {
+                try std.testing.expectEqual(1, writes.len);
+                const update = writes[0].object.get("update").?.object;
+                try std.testing.expect(std.mem.indexOf(u8, update.get("name").?.string, "/region_jobs/") != null);
+                const fields = update.get("fields").?.object;
+                self.job = fields.get("record").?.object.get("stringValue").?.string;
+                self.commits += 1;
+                return .{ .status = 200, .body = "{\"commitTime\":\"2026-01-01T00:00:00Z\"}" };
+            }
             try std.testing.expectEqual(2, writes.len);
             try std.testing.expect(std.mem.indexOf(u8, r.body.?, "publication_events/") != null);
             try std.testing.expect(!writes[1].object.get("currentDocument").?.object.get("exists").?.bool);
@@ -280,6 +291,14 @@ const FirestoreFixture = struct {
         const end = std.mem.indexOfScalar(u8, r.path, '?') orelse r.path.len;
         if (end != r.path.len) try std.testing.expectEqualStrings("?transaction=a%2B%2F%3D", r.path[end..]);
         const name = r.path[4..end];
+        if (std.mem.startsWith(u8, op, "/region_jobs/")) {
+            const record = self.job orelse return .{ .status = 404, .body = "" };
+            return reply(a, name, .{ .record = fs.text(record) });
+        }
+        if (std.mem.startsWith(u8, op, "/ingestion_runs/")) {
+            const input = try std.json.Stringify.valueAlloc(a, self.definition.?, .{});
+            return reply(a, name, .{ .approved = fs.flag(!self.withdrawn), .input = fs.text(input), .max_attempts = try fs.Integer.from(a, 2) });
+        }
         if (std.mem.startsWith(u8, op, "/memberships/")) {
             return reply(a, name, .{ .state = fs.text(if (self.revoked) "revoked" else "approved"), .operator = fs.flag(true) });
         }
@@ -324,4 +343,70 @@ test "Firestore publication checks roles and generation, commits audit and retri
     backend_mock.withdrawn = true;
     try std.testing.expectError(error.NotFound, catalog.current(catalog.context, temp, "reader", doc));
     try std.testing.expectEqual(3, backend_mock.aborted);
+}
+
+test "stage identity, lease fencing, completion receipts and unknown inference outcomes" {
+    const jobs = backend.jobs;
+    const worker = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    var revision = worker;
+    revision[15] = 2;
+    var job = jobs.Job{ .max_attempts = 2, .input = .{
+        .document = worker,
+        .revision = revision,
+        .source = .{1} ** 32,
+        .configuration = .{2} ** 32,
+        .region = .{3} ** 32,
+        .stage = .preprocess,
+        .parser_versions = "fixture",
+        .schema_version = 1,
+        .model_policy = "off",
+    } };
+    const key = try job.input.key();
+    var other = job;
+    other.input.stage = .extract;
+    try std.testing.expect(!std.mem.eql(u8, &key, &try other.input.key()));
+    const claim = jobs.Command{ .claim = .{ .worker = worker, .seconds = 10 } };
+    try job.apply(claim, 1);
+    const old = job.lease.?;
+    try std.testing.expectError(error.Busy, job.apply(claim, 10));
+    try job.apply(claim, 11);
+    try std.testing.expectError(error.StaleLease, job.apply(.{ .fail = .{ .lease = old, .reason = .transient } }, 12));
+    const valid = job.lease.?;
+    try job.apply(.{ .renew = .{ .lease = valid, .seconds = 60 } }, 12);
+    var artifact = backend.catalog.Artifact{ .bucket = "private", .object = "result", .generation = 0, .bytes = 40, .digest = .{4} ** 32 };
+    try std.testing.expectError(error.InvalidArtifact, job.apply(.{ .complete = .{ .lease = valid, .receipt = artifact } }, 22));
+    artifact.generation = 3;
+    try job.apply(.{ .complete = .{ .lease = valid, .receipt = artifact } }, 22);
+    try std.testing.expectEqual(.completed, job.state);
+    try std.testing.expectError(error.Conflict, job.apply(.cancel, 23));
+    try other.apply(claim, 1);
+    try other.apply(claim, 11);
+    try std.testing.expectEqual(.unknown_outcome, other.failure.?);
+    try std.testing.expect(!other.dispatch_pending);
+}
+
+test "Firestore job creation is idempotent and stale worker writes never commit" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fixture = Fixture{};
+    const doc = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    const candidate = (try Fixture.current(&fixture, a, "author", doc)).?;
+    const input = backend.jobs.Input{ .document = doc, .revision = candidate.revision, .source = .{1} ** 32, .configuration = .{2} ** 32, .region = .{3} ** 32, .stage = .validate, .parser_versions = "local", .schema_version = 1, .model_policy = "off" };
+    const key = try input.key();
+    var mock = FirestoreFixture{ .candidate = candidate, .definition = input };
+    var store = backend.JobStore{ .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = FirestoreFixture.send } } };
+    const api = store.api();
+    const first = try api.perform(api.context, a, "author", key, .enqueue);
+    try std.testing.expect(first.dispatch_pending);
+    _ = try api.perform(api.context, a, "author", key, .enqueue);
+    try std.testing.expectEqual(1, mock.commits);
+    const current = try store.transition(a, key, .{ .claim = .{ .worker = doc, .seconds = 90 } });
+    try std.testing.expect(!current.dispatch_pending);
+    const cancelled = try api.perform(api.context, a, "author", key, .cancel);
+    try std.testing.expectEqual(.cancelled, cancelled.state);
+    try std.testing.expectError(error.StaleLease, store.transition(a, key, .{ .complete = .{ .lease = current.lease.?, .receipt = candidate.artifact } }));
+    try std.testing.expectEqual(3, mock.commits);
+    mock.withdrawn = true;
+    try std.testing.expectError(error.Forbidden, store.transition(a, key, .{ .claim = .{ .worker = doc, .seconds = 90 } }));
 }

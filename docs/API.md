@@ -26,3 +26,15 @@ Application errors contain a JSON code. HTTP 400 denotes malformed parameters, 4
 ## Publication data
 
 Only trusted validation jobs stage publication_generations. Keys join document, revision and search digest with underscores. A generation records validated and withdrawn booleans and a JSON publication descriptor in a string field. Immutable document and index bytes stay in GCS. The documents collection stores the active revision and search digest. Membership and generation eligibility are rechecked in the Firestore pointer transaction. The transaction writes a create-only publication_events entry alongside the pointer. Retrying the same active target is a no-op. A stale expected revision or search digest fails before publication.
+
+## Stage jobs
+
+An approved operator or administrator may use `/v1/jobs/{key}`. The lowercase 64-character hexadecimal key hashes the stage, document and revision IDs, source, configuration, region, parser versions, schema and model policy. A trusted dispatcher registers an approved definition with a finite retry allowance under ingestion_runs before enqueue. These requests have no body.
+
+| Method | Behavior |
+|---|---|
+| PUT | Queue the registered stage once. Repeating the request returns the existing state. |
+| GET | Return id, stage, state, attempts and nullable failure category. |
+| DELETE | Cancel unfinished work. Repeating cancellation is safe. Completed jobs return HTTP 409. |
+
+The Firestore region_jobs record stores a pending dispatch flag and the current lease and fence. Enqueue does not call an inference provider. Internal workers must claim, renew and complete through transactions. A stale lease cannot write a checkpoint. An expired model stage is blocked for outcome reconciliation. A completion receipt must describe an already durable artifact.

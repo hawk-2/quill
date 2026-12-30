@@ -231,3 +231,9 @@ An initial overlapping clean build saw a changed module graph and a test helper 
 Added Firestore REST transactions, account membership reads, paginated catalog pointers, staged generation eligibility checks and activation with operator recheck, prior pointer comparison and atomic audit creation. Added a bounded httpz server entry point and attached-service-account access token cache. The application requires an explicit project, API key and private bucket. REST contracts and storage assumptions are in docs/API.md.
 
 Local zig build test api passed 25/25 steps and 60/60 tests including live loopback pagination and scripted Firestore responses. Fixtures exercise transaction URL escaping, revoked roles, stale preconditions, duplicate publication and withdrawal. No Firestore emulator or GCP deployment was used. Hosted search batch dd42bce passed run 52805800070. Jobs, search routes, generation staging, real account verification and cloud validation remain outstanding.
+
+### M5 in progress — fenced jobs
+
+Added job identity and lifecycle in src/worker/jobs.zig, transactional Firestore persistence, operator-only PUT/GET/DELETE routes and durable dispatch intent. A stage key covers the source, edition revision, region, parser and configuration inputs. Claims increment a fence, expire and have finite retries. Late completions fail. An expired inference stage blocks for reconciliation. Queue delivery, durable artifact verification by the dispatching worker, and automatic reconciliation are still pending.
+
+Local zig build test api passed 62/62 including state transitions and Firestore request fixtures covering duplicate creation, cancellation, stale completion and approval withdrawal. No queue or inference request ran.

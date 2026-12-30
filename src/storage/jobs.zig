@@ -1,0 +1,79 @@
+const std = @import("std");
+const q = @import("quilldoc");
+const fs = @import("firestore.zig");
+const catalog = @import("catalog.zig");
+const jobs = @import("../worker/jobs.zig");
+const Allocator = std.mem.Allocator;
+
+const Definition = struct { approved: fs.Flag, input: fs.Text, max_attempts: fs.Integer };
+const Stored = struct { record: fs.Text };
+pub const Jobs = struct {
+    db: fs.Firestore,
+
+    pub fn api(self: *Jobs) jobs.Api {
+        return .{ .context = self, .perform = perform };
+    }
+    fn load(tx: fs.Transaction, key: q.Hash) !?jobs.Job {
+        const doc = (try tx.get(Stored, "region_jobs", &std.fmt.bytesToHex(key, .lower))) orelse return null;
+        const job = try std.json.parseFromSliceLeaky(jobs.Job, tx.arena, doc.fields.record.stringValue, .{});
+        if (!std.mem.eql(u8, &key, &try job.input.key())) return error.InvalidJob;
+        return job;
+    }
+    fn definition(tx: fs.Transaction, key: q.Hash) !Definition {
+        const d = (try tx.get(Definition, "ingestion_runs", &std.fmt.bytesToHex(key, .lower))) orelse return error.NotFound;
+        if (!d.fields.approved.booleanValue) return error.Forbidden;
+        return d.fields;
+    }
+
+    fn save(tx: *fs.Transaction, key: q.Hash, job: jobs.Job) !void {
+        const a = tx.arena;
+        const fields = .{
+            .record = fs.text(try std.json.Stringify.valueAlloc(a, job, .{})),
+            .state = fs.text(@tagName(job.state)),
+            .dispatch_pending = fs.flag(job.dispatch_pending),
+            .lease_expires = try fs.Integer.from(a, if (job.lease) |l| l.expires else @as(i64, 0)),
+            .fence = try fs.Integer.from(a, job.fence),
+            .stage = fs.text(@tagName(job.input.stage)),
+        };
+        const name = try tx.db.name(a, "region_jobs", &std.fmt.bytesToHex(key, .lower));
+        try tx.commit(.{.{ .update = .{ .name = name, .fields = fields } }});
+    }
+
+    fn perform(ctx: *anyopaque, a: Allocator, uid: []const u8, key: q.Hash, action: jobs.Action) !jobs.Job {
+        const self: *Jobs = @ptrCast(@alignCast(ctx));
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const doc = (try tx.get(catalog.Member, "memberships", &catalog.memberKey(uid))) orelse return error.Forbidden;
+        const member = try doc.fields.decode();
+        const now = std.time.timestamp();
+        if (member.state != .approved or (!member.operator and !member.administrator) or (member.expires_at != null and member.expires_at.? <= now)) return error.Forbidden;
+        if (try load(tx, key)) |record| {
+            if (action != .cancel or record.state == .cancelled) return record;
+            var job = record;
+            try job.apply(.cancel, now);
+            try save(&tx, key, job);
+            return job;
+        }
+        if (action != .enqueue) return error.NotFound;
+        const d = try definition(tx, key);
+        const input = try std.json.parseFromSliceLeaky(jobs.Input, a, d.input.stringValue, .{});
+        if (!std.mem.eql(u8, &key, &try input.key())) return error.InvalidJob;
+        const attempts = try d.max_attempts.as(u16);
+        if (attempts == 0) return error.InvalidJob;
+        const job = jobs.Job{ .input = input, .max_attempts = attempts };
+        try save(&tx, key, job);
+        return job;
+    }
+
+    /// Internal worker use only. Re-read approval and lease inside the same
+    /// transaction. Retry a conflict by starting a new transaction.
+    pub fn transition(self: Jobs, a: Allocator, key: q.Hash, cmd: jobs.Command) !jobs.Job {
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        _ = try definition(tx, key);
+        var job = (try load(tx, key)) orelse return error.NotFound;
+        try job.apply(cmd, std.time.timestamp());
+        try save(&tx, key, job);
+        return job;
+    }
+};

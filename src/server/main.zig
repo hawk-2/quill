@@ -62,7 +62,8 @@ pub fn main() !void {
     var access = backend.cloud_catalog.Access{ .identity = .{ .project = project, .api_key = api_key, .transport = transport }, .db = db };
     var catalog = backend.cloud_catalog.Publications{ .allocator = a, .db = db };
     var gcs = backend.Gcs{ .allocator = a, .transport = transport, .bucket = bucket };
-    var app = backend.App{ .authority = access.authority(), .publications = catalog.catalogApi(), .objects = gcs.store(), .max_range = 16 << 20 };
+    var jobs = backend.JobStore{ .db = db };
+    var app = backend.App{ .jobs = jobs.api(), .authority = access.authority(), .publications = catalog.catalogApi(), .objects = gcs.store(), .max_range = 16 << 20 };
     var server = try httpz.Server(*backend.App).init(a, .{
         .address = if (std.posix.getenv("K_SERVICE") != null) .all(port) else .localhost(port),
         .workers = .{ .count = 2, .min_conn = 2, .max_conn = 32, .retain_allocated_bytes = 65536 },

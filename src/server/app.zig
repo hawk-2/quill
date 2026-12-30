@@ -1,3 +1,4 @@
+const jobs_api = @import("../worker/jobs.zig");
 const std = @import("std");
 const httpz = @import("httpz");
 const q = @import("quilldoc");
@@ -10,6 +11,29 @@ pub const App = struct {
     publications: catalog.Catalog,
     objects: storage.Store,
     max_range: usize,
+    jobs: ?jobs_api.Api = null,
+
+    fn jobRequest(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        self.job(req, res) catch |err| try failure(res, err);
+    }
+    fn job(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        res.header("Cache-Control", "private, no-store, no-transform");
+        const principal = try self.authority.authenticate(req.arena, req.header("authorization"), std.time.timestamp());
+        if (!principal.membership.operator and !principal.membership.administrator) return error.Forbidden;
+        const api = self.jobs orelse return error.Unavailable;
+        const raw = req.param("job") orelse return error.BadRequest;
+        if (raw.len != 64 or (req.body() orelse "").len != 0) return error.BadRequest;
+        var key: q.Hash = undefined;
+        _ = std.fmt.hexToBytes(&key, raw) catch return error.BadRequest;
+        const action: jobs_api.Action = switch (req.method) {
+            .GET => .status,
+            .PUT => .enqueue,
+            .DELETE => .cancel,
+            else => return error.BadRequest,
+        };
+        const record = try api.perform(api.context, req.arena, principal.uid, key, action);
+        try res.json(.{ .id = &std.fmt.bytesToHex(key, .lower), .state = @tagName(record.state), .stage = @tagName(record.input.stage), .attempts = record.attempts, .failure = if (record.failure) |f| @tagName(f) else null }, .{});
+    }
     fn list(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
         self.listPage(req, res) catch |err| try failure(res, err);
     }
@@ -34,6 +58,9 @@ pub const App = struct {
 
     pub fn routes(server: *httpz.Server(*App)) !void {
         var router = try server.router(.{});
+        router.get("/v1/jobs/:job", jobRequest, .{});
+        router.put("/v1/jobs/:job", jobRequest, .{});
+        router.delete("/v1/jobs/:job", jobRequest, .{});
         router.get("/v1/documents", list, .{});
         router.get("/v1/documents/:document", describe, .{});
         router.get("/v1/documents/:document/revisions/:revision/content", content, .{});
@@ -111,6 +138,7 @@ fn failure(res: *httpz.Response, err: anyerror) !void {
         error.Unauthorized => 401,
         error.Forbidden => 403,
         error.NotFound => 404,
+        error.Conflict => 409,
         error.SourceChanged => 412,
         error.BadRange => 416,
         else => 503,
