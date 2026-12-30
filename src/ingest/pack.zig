@@ -5,6 +5,7 @@ const q = @import("quilldoc");
 const ix = q.index;
 const put = q.wire.put;
 const Allocator = std.mem.Allocator;
+pub const source = @import("source.zig");
 
 pub const Anchor = union(enum) {
     page: struct { source: u32, ordinal: u32 },
@@ -349,4 +350,74 @@ test "structural page, scoped exercise and page provenance survive packing" {
     const result = try query.problems(boundary, "7");
     try std.testing.expectEqual(1, result.len);
     try std.testing.expectEqual(problem, result[0].id);
+}
+
+test "registration pins exact object generation and separates rights" {
+    var info = source.Info{ .work = "Example", .edition = "I", .filename = "misleading.epub", .registered_ms = 1, .rights = .{ .evidence = "fixture", .ingest = true } };
+    var snapshot = source.Snapshot{ .name = "fixture", .generation = 1, .bytes = "%PDF-1.4" };
+    const operator = source.Operator{ .subject = "test", .can_ingest = true };
+    try std.testing.expectError(error.PermissionDenied, source.Registration.register(info, .{ .subject = "test", .can_ingest = false }, snapshot, 64));
+    const reg = try source.Registration.register(info, operator, snapshot, 64);
+    try std.testing.expectEqual(.pdf, reg.format);
+    try reg.verify(snapshot, 64);
+    try std.testing.expectError(error.PermissionDenied, reg.rights.require(.inference));
+    try std.testing.expectError(error.PermissionDenied, reg.rights.require(.distribute));
+    try std.testing.expectError(error.PermissionDenied, reg.rights.require(.download));
+    snapshot.generation = 2;
+    try std.testing.expectError(error.SourceChanged, reg.verify(snapshot, 64));
+    snapshot.generation = 1;
+    snapshot.bytes = "%PDF-1.5";
+    try std.testing.expectError(error.SourceChanged, reg.verify(snapshot, 64));
+    info.rights.evidence = " ";
+    try std.testing.expectError(error.PermissionDenied, source.Registration.register(info, operator, snapshot, 64));
+}
+
+pub const Field = union(enum) { text: []const u8, number: u64, bytes: []const u8 };
+pub const Run = struct { start: usize, end: usize, kind: enum(u8) { emphasis = 1, strong, code, superscript, subscript, reference }, target: ?q.Id = null };
+
+/// Encode consecutive type-specific fields beginning at key 16. The returned
+/// record owns its payload and does not borrow the reusable encoding buffer.
+pub fn record(a: Allocator, buf: []u8, id: q.Id, kind: q.schema.NodeType, children: []const q.Id, text: []const u8, extra: []const Field) ![]u8 {
+    return richRecord(a, buf, id, kind, children, text, extra, &.{}, &.{});
+}
+pub fn richRecord(a: Allocator, buf: []u8, id: q.Id, kind: q.schema.NodeType, children: []const q.Id, text: []const u8, extra: []const Field, runs: []const Run, ends: []u32) ![]u8 {
+    if (extra.len > 3) return error.InvalidFormat;
+    var enc = q.cbor.Encoder{ .dst = buf };
+    try enc.head(.map, 2 + extra.len + @as(usize, @intFromBool(runs.len != 0)));
+    try enc.head(.uint, 1);
+    try enc.head(.array, children.len);
+    for (children) |child| try enc.string(.bytes, &child);
+    try enc.head(.uint, 2);
+    try enc.string(.text, text);
+    if (runs.len != 0) {
+        try enc.head(.uint, 7);
+        try enc.head(.array, runs.len);
+        for (runs) |run| {
+            try enc.head(.map, if (run.target == null) 3 else 4);
+            try enc.head(.uint, 1);
+            try enc.head(.uint, run.start);
+            try enc.head(.uint, 2);
+            try enc.head(.uint, run.end);
+            try enc.head(.uint, 3);
+            try enc.head(.uint, @intFromEnum(run.kind));
+            if (run.target) |target| {
+                try enc.head(.uint, 4);
+                try enc.string(.bytes, &target);
+            }
+        }
+    }
+    for (extra, 16..) |field, key| {
+        try enc.head(.uint, key);
+        switch (field) {
+            .text => |s| try enc.string(.text, s),
+            .bytes => |s| try enc.string(.bytes, s),
+            .number => |n| try enc.head(.uint, n),
+        }
+    }
+    const payload = try enc.finish();
+    if (payload.len > (1 << 20) - 24) return error.ResourceLimit;
+    const out = try a.alloc(u8, payload.len + 24);
+    errdefer a.free(out);
+    _ = try q.schema.writeRecord(out, id, kind, payload, ends);
+    return out;
 }

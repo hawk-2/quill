@@ -93,6 +93,13 @@ pub fn build(b: *std.Build) void {
     b.step("pdfium-headers", "Compile PDFium API probe without linking").dependOn(&probe.step);
     const pdf_test = b.createModule(.{ .root_source_file = b.path("tests/integration/pdfium.zig"), .target = target, .optimize = optimize, .link_libc = true });
     pdf_test.addImport("pdf", parser);
+    const pdf_import = b.createModule(.{ .root_source_file = b.path("src/ingest/pdf_import.zig"), .target = target, .optimize = optimize });
+    pdf_import.addImport("pdf", parser);
+    pdf_import.addImport("quilldoc", core);
+    pdf_import.addImport("pack", pack);
+    pdf_test.addImport("pdf_import", pdf_import);
+    pdf_test.addImport("pack", pack);
+    pdf_test.addImport("quilldoc", core);
     pdf_test.addObjectFile(b.path(".tools/pdfium/out/Release/obj/libpdfium.a"));
     // GN's Linux target uses libstdc++. Zig's link_libcpp selects libc++.
     pdf_test.addObjectFile(b.path(".tools/pdfium/out/Release/libstdc++.so"));

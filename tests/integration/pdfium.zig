@@ -145,3 +145,37 @@ test "margin candidates defer to metadata and explicit corrections" {
     try std.testing.expectEqualStrings("appendix", fixed.namespace);
     try std.testing.expectEqual(.correction, fixed.origin);
 }
+
+test "registered PDF converts to an unreviewed draft with searchable printed page" {
+    const q = @import("quilldoc");
+    const pack = @import("pack");
+    const ingest = @import("pdf_import");
+    pdf.init();
+    defer pdf.deinit();
+    const a = std.testing.allocator;
+    const object = pack.source.Snapshot{ .name = "synthetic", .generation = 7, .bytes = @embedFile("roman.pdf") };
+    var reg = try pack.source.Registration.register(.{ .work = "Quill", .edition = "I", .filename = "roman.pdf", .registered_ms = 1, .rights = .{ .evidence = "local fixture", .ingest = true } }, .{ .subject = "test", .can_ingest = true }, object, limits.bytes);
+    var ids: [5]q.Id = undefined;
+    for (&ids, 1..) |*id, i| id.* = .{ 1, 0, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, @intCast(i) };
+    const metadata = q.writer.Metadata{ .title = "Quill", .authors = &.{}, .root = ids[2], .edition = "I", .language = "en", .rights = "Synthetic", .indexes = undefined, .sources = &.{} };
+    const pages = [_]ingest.PageIdentity{.{ .namespace = "front", .boundary = ids[3], .paragraph = ids[4] }};
+    var dir: [4096]u8 = undefined;
+    var output: [8192]u8 = undefined;
+    const scratch = try a.alloc(u8, 4 << 20);
+    defer a.free(scratch);
+    var w = q.writer.Writer{ .output = &output, .allocator = a, .directory = &dir, .document = ids[0], .revision = ids[1] };
+    reg.rights.revoked = true;
+    try std.testing.expectError(error.PermissionDenied, ingest.convert(&w, reg, object, metadata, &pages, limits, scratch, .{}));
+    reg.rights.revoked = false;
+    const draft = try ingest.convert(&w, reg, object, metadata, &pages, limits, scratch, .{});
+    defer draft.deinit(a);
+    try std.testing.expectEqual(.metadata, draft.origins[0]);
+    var reader = try q.reader.Reader.open(a, q.reader.Source.bytes(draft.bytes), .{}, &.{});
+    defer reader.deinit();
+    const memory = try a.alloc(u8, 1 << 20);
+    defer a.free(memory);
+    var query = try q.query.Query.init(&reader, memory, scratch, .{});
+    const spans = try query.page("front", "iv");
+    try std.testing.expectEqual(2, spans.len);
+    try std.testing.expectEqualStrings("Quill", spans[1].text());
+}
