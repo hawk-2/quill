@@ -113,6 +113,9 @@ pub fn build(b: *std.Build) void {
     // faults in FPDF_LoadMemDocument64 with this archive.
     b.step("pdfium-test", "Render and extract text using the static PDFium library").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = pdf_test, .use_llvm = true, .use_lld = true })).step);
     const vector = b.createModule(.{ .root_source_file = b.path("tests/integration/usearch.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    const vectors = b.createModule(.{ .root_source_file = b.path("src/search/vector.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    vectors.addIncludePath(b.path(".tools/USearch-2.21.0/c"));
+    vector.addImport("vector", vectors);
     vector.addIncludePath(b.path(".tools/USearch-2.21.0/c"));
     vector.addObjectFile(b.path(".tools/usearch-build/libusearch_static_c.a"));
     b.step("usearch-test", "Check static USearch C API").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = vector })).step);

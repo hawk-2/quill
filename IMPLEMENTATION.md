@@ -201,3 +201,9 @@ Hosted run 52751876857 passed both jobs for 05c6873. Added a strictly typed Bun 
 Added bounded Zig assignment parsing and direct QuillDoc lookup for printed pages, scoped problems, numeric ranges and named passages. Scene names require edition-supplied passage mappings because v1 paths are publisher-assigned. Exact misses remain empty. The query checks document and revision before retrieval. The caller supplies an authorized edition. Added deterministic reciprocal rank fusion with a configurable offset, exact-order precedence, duplicate suppression and rational comparisons. Reject mismatched audience, revision or generation before merging. Scope checks do not replace authorization or partitioned retrieval.
 
 Debug zig build test passed 56/56 using independent compressed textbook and literary fixtures plus rank tests. Covered repeated page labels, stale revisions, range limits, deterministic ties and audience mismatch. Native engine snapshot binding, relevance and ANN comparisons, and publication are outstanding. GPL/HCL review continues to gate distribution of linked Xapian binaries.
+
+### M4 in progress — USearch candidate generation
+
+Implemented single-owner cosine indexes with configurable dimensions, precision, connectivity, expansion and row capacity. One-based keys reference the generation's node table. Reject nonfinite or degenerate embeddings. A successful snapshot seals the builder. Reload checks trusted digest, metadata, size and connectivity before queries. The caller must bound and authenticate artifact bytes before native loading.
+
+Local Debug usearch-test passed 2/2. Synthetic cosine ordering after reload was correct for float32, float16 and int8. This small ordering check does not establish ANN recall or production embedding quality.

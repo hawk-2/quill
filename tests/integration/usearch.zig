@@ -38,3 +38,32 @@ test "C index retrieves the exact vector and releases storage" {
     owned = false;
     try check(err);
 }
+
+test "cosine candidates survive immutable snapshots in all configured precisions" {
+    const v = @import("vector");
+    const a = std.testing.allocator;
+    inline for (.{ .float32, .float16, .int8 }) |precision| {
+        const config = v.Config{ .dimensions = 3, .connectivity = 8, .expansion_add = 16, .expansion_search = 16, .capacity = 4, .precision = precision };
+        var index = try v.Index.init(config);
+        defer index.deinit();
+        try std.testing.expectError(error.DimensionMismatch, index.add(&.{ 1, 2 }));
+        try std.testing.expectError(error.InvalidEmbedding, index.add(&.{ 0, 0, 0 }));
+        try std.testing.expectError(error.InvalidEmbedding, index.add(&.{ std.math.nan(f32), 0, 1 }));
+        const vectors = [_][3]f32{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 }, .{ -1, 0, 0 } };
+        for (&vectors, 1..) |*vec, i| try std.testing.expectEqual(i, try index.add(vec));
+        try std.testing.expectError(error.SnapshotLimit, index.snapshot(a, 2));
+        const bytes = try index.snapshot(a, 65536);
+        defer a.free(bytes);
+        try std.testing.expectError(error.ImmutableIndex, index.add(&vectors[0]));
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.Blake3.hash(bytes, &digest, .{});
+        try std.testing.expectError(error.Integrity, v.Index.load(config, bytes[1..], digest, 4));
+        var loaded = try v.Index.load(config, bytes, digest, 4);
+        defer loaded.deinit();
+        var keys: [3]u64 = undefined;
+        var distance: [3]f32 = undefined;
+        try std.testing.expectEqual(3, try loaded.search(&.{ 0.9, 0.5, 0.1 }, &keys, &distance));
+        try std.testing.expectEqual([_]u64{ 1, 2, 3 }, keys);
+        try std.testing.expect(distance[0] < distance[1] and distance[1] < distance[2]);
+    }
+}
