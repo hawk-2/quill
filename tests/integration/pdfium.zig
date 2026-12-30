@@ -179,3 +179,26 @@ test "registered PDF converts to an unreviewed draft with searchable printed pag
     try std.testing.expectEqual(2, spans.len);
     try std.testing.expectEqualStrings("Quill", spans[1].text());
 }
+
+test "source crops match page pixels and preserve device coordinates" {
+    const a = std.testing.allocator;
+    pdf.init();
+    defer pdf.deinit();
+    const doc = try pdf.Document.open(@embedFile("quill.pdf"), limits);
+    defer doc.close();
+    const page = try doc.load(0);
+    defer page.close();
+    const image = try page.render(a, 72);
+    defer a.free(image.bgra);
+    const crop = try page.renderCrop(a, 72, .{ .x = 10, .y = 20, .width = 80, .height = 60 });
+    defer a.free(crop.bgra);
+    for (0..60) |row| {
+        const pos = ((row + 20) * 120 + 10) * 4;
+        try std.testing.expectEqualSlices(u8, image.bgra[pos..][0..320], crop.bgra[row * 320 ..][0..320]);
+    }
+    try std.testing.expectEqual(try page.sourcePoint(image, 60, 50), try page.sourcePoint(crop, 50, 30));
+    try std.testing.expectError(error.InvalidDimensions, page.renderCrop(a, 72, .{ .x = 100, .y = 10, .width = 21, .height = 1 }));
+    const detail = try page.renderCrop(a, 144, .{ .x = 20, .y = 40, .width = 120, .height = 80 });
+    defer a.free(detail.bgra);
+    try std.testing.expectEqual(try page.sourcePoint(image, 60, 50), try page.sourcePoint(detail, 100, 60));
+}

@@ -297,3 +297,25 @@ test "registered EPUB becomes a searchable revision with cross-chapter reference
     const link = try q.schema.Fields.parse(try runs.next(), 0x1e);
     try std.testing.expectEqual(ids[2].id, try link.id(4));
 }
+
+fn fuzzReference(_: void, bytes: []const u8) !void {
+    if (bytes.len > 4096) return;
+    const path = epub.resolve(a, "OPS/book.opf", bytes, 16) catch |err| switch (err) {
+        error.UnsafePath, error.DepthLimit => return,
+        else => return err,
+    };
+    defer a.free(path);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(path));
+    try std.testing.expect(std.mem.indexOfAny(u8, path, "\\:\x00?#") == null);
+    var parts = std.mem.splitScalar(u8, path, '/');
+    var count: usize = 0;
+    while (parts.next()) |part| {
+        try std.testing.expect(part.len != 0 and !std.mem.eql(u8, part, ".") and !std.mem.eql(u8, part, ".."));
+        count += 1;
+    }
+    try std.testing.expect(count <= 16);
+}
+
+test "fuzz archive references and local resolution invariants" {
+    try std.testing.fuzz({}, fuzzReference, .{ .corpus = &.{ "../a", "./b%20c", "%2e%2e/file", "//host", "%00", "%ff", "a%2Fb", "a/../../x" } });
+}

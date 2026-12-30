@@ -78,6 +78,8 @@ pub const Raster = struct {
     width: c_int,
     height: c_int,
     bgra: []u8,
+    viewport: Page.Crop,
+    ordinal: u32,
 };
 
 pub const Page = struct {
@@ -156,11 +158,20 @@ pub const Page = struct {
     }
 
     pub fn render(self: Page, allocator: Allocator, dpi: u16) !Raster {
+        return self.renderCrop(allocator, dpi, null);
+    }
+    pub const Crop = struct { x: c_int, y: c_int, width: c_int, height: c_int };
+    /// Render only the selected device rectangle with the full page transform.
+    pub fn renderCrop(self: Page, allocator: Allocator, dpi: u16, rect: ?Crop) !Raster {
         const w = @ceil(self.width * @as(f64, @floatFromInt(dpi)) / 72);
         const h = @ceil(self.height * @as(f64, @floatFromInt(dpi)) / 72);
         if (w < 1 or h < 1 or w > std.math.maxInt(c_int) / 4 or h > std.math.maxInt(c_int)) return error.InvalidDimensions;
-        const width: c_int = @intFromFloat(w);
-        const height: c_int = @intFromFloat(h);
+        const full_width: c_int = @intFromFloat(w);
+        const full_height: c_int = @intFromFloat(h);
+        const crop = rect orelse Crop{ .x = 0, .y = 0, .width = full_width, .height = full_height };
+        const width = crop.width;
+        const height = crop.height;
+        if (width <= 0 or height <= 0 or crop.x < 0 or crop.y < 0 or crop.x > full_width - width or crop.y > full_height - height) return error.InvalidDimensions;
         const pixels = try std.math.mul(usize, @intCast(width), @intCast(height));
         if (pixels > self.doc.limits.pixels) return error.PixelLimit;
         const bytes = try allocator.alloc(u8, try std.math.mul(usize, pixels, 4));
@@ -168,13 +179,14 @@ pub const Page = struct {
         const bitmap = c.FPDFBitmap_CreateEx(width, height, c.FPDFBitmap_BGRA, bytes.ptr, width * 4) orelse return error.InvalidBitmap;
         defer c.FPDFBitmap_Destroy(bitmap);
         @memset(bytes, 255);
-        c.FPDF_RenderPageBitmap(bitmap, self.handle, 0, 0, width, height, 0, 0);
-        return .{ .width = width, .height = height, .bgra = bytes };
+        c.FPDF_RenderPageBitmap(bitmap, self.handle, -crop.x, -crop.y, full_width, full_height, 0, 0);
+        return .{ .width = width, .height = height, .bgra = bytes, .ordinal = self.ordinal, .viewport = .{ .x = crop.x, .y = crop.y, .width = full_width, .height = full_height } };
     }
 
     pub fn sourcePoint(self: Page, raster: Raster, x: c_int, y: c_int) ![2]f64 {
         var pt: [2]f64 = undefined;
-        if (x < 0 or y < 0 or x > raster.width or y > raster.height or c.FPDF_DeviceToPage(self.handle, 0, 0, raster.width, raster.height, 0, x, y, &pt[0], &pt[1]) == 0 or !std.math.isFinite(pt[0]) or !std.math.isFinite(pt[1])) return error.InvalidGeometry;
+        const view = raster.viewport;
+        if (raster.ordinal != self.ordinal or x < 0 or y < 0 or x > raster.width or y > raster.height or c.FPDF_DeviceToPage(self.handle, -view.x, -view.y, view.width, view.height, 0, x, y, &pt[0], &pt[1]) == 0 or !std.math.isFinite(pt[0]) or !std.math.isFinite(pt[1])) return error.InvalidGeometry;
         return pt;
     }
 };
