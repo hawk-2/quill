@@ -82,12 +82,14 @@ pub fn build(b: *std.Build) void {
     symbolic.addObjectFile(b.path(".tools/symengine-build/symengine/libsymengine.a"));
     symbolic.addObjectFile(b.path(".tools/math/lib/libgmp.a"));
     b.step("symengine-test", "Local SymEngine C API test").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = symbolic })).step);
+    const parser = b.createModule(.{ .root_source_file = b.path("src/ingest/pdf.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    parser.addIncludePath(b.path(".tools/pdfium/public"));
     const pdf = b.createModule(.{ .root_source_file = b.path("tests/integration/pdfium.zig"), .target = target, .optimize = optimize, .link_libc = true });
-    pdf.addIncludePath(b.path(".tools/pdfium/public"));
+    pdf.addImport("pdf", parser);
     const probe = b.addObject(.{ .name = "pdfium-probe", .root_module = pdf });
     b.step("pdfium-headers", "Compile PDFium API probe without linking").dependOn(&probe.step);
     const pdf_test = b.createModule(.{ .root_source_file = b.path("tests/integration/pdfium.zig"), .target = target, .optimize = optimize, .link_libc = true });
-    pdf_test.addIncludePath(b.path(".tools/pdfium/public"));
+    pdf_test.addImport("pdf", parser);
     pdf_test.addObjectFile(b.path(".tools/pdfium/out/Release/obj/libpdfium.a"));
     // GN's Linux target uses libstdc++. Zig's link_libcpp selects libc++.
     pdf_test.addObjectFile(b.path(".tools/pdfium/out/Release/libstdc++.so"));

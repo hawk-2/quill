@@ -135,3 +135,9 @@ M2 cache follow-up. With 32 slots and the same 16 KiB caller cache, both measure
 Both jobs in [hosted run 52743630491](https://github.com/hawk-2/quill/actions/runs/52743630491) passed on 816bfa0. The pinned offline Linux build passed 54 combined tests, the Xapian and SymEngine probes, native/WASM parity and worker HTTP checks. The separate PDFium job passed. Local ReleaseSafe passed 49/49 and three CLI subprocess checks. The 57-test local Debug run includes the additional native library probes.
 
 Next, start M3 with bounded source validation and synthetic PDF and EPUB ingestion fixtures. Establish resource and process limits before handling imports, then add page geometry and printed labels, EPUB reading order, asset provenance and deterministic semantic conversion. Confirm outstanding library advisory applicability before production ingestion. Do not distribute Xapian-linked artifacts without clearing the licensing issue. Browser/device and ZIP comparison results remain unmeasured.
+
+### M3 in progress — PDF page extraction
+
+Added a serial PDFium adapter for borrowed source bytes and one open page at a time. Callers own returned BGRA rasters, UTF-8 labels, glyphs and top-level object bounds. Missing labels and unreadable characters remain explicit. Device coordinates map through PDFium to account for rotation and cropping. Resource caps are explicit inputs. The worker must separately constrain native allocations and time.
+
+Local clean Debug regression build passed. Both PDFium build targets passed with 3/3 integration tests using synthetic unlabelled and Roman-labelled PDFs. Covered truncation, type and resource rejection, text, bounds, objects, rendered pixels and coordinate mapping. This does not establish ingestion readiness. Rights checks, isolated execution, inferred labels, region planning, semantic conversion, artifact writing and EPUB are outstanding.
