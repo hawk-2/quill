@@ -1,7 +1,18 @@
+# Every source must deliver the exact same pinned archive.
 fetch() {
-    if ! echo "$2  $1" | sha256sum --check --status 2>/dev/null; then
-        curl --retry 3 -fsSL "$3" -o "$1.part"
-        echo "$2  $1.part" | sha256sum --check
-        mv "$1.part" "$1"
+    local path=$1 digest=$2 url
+    shift 2
+    if echo "$digest  $path" | sha256sum --check --status 2>/dev/null; then
+        return 0
     fi
+    for url in "$@"; do
+        if curl --retry 3 -fsSL "$url" -o "$path.part" &&
+            echo "$digest  $path.part" | sha256sum --check; then
+            mv "$path.part" "$path"
+            return
+        fi
+        echo "Rejected download of $path from $url" >&2
+    done
+    rm -f -- "$path.part"
+    return 1
 }

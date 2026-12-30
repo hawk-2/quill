@@ -10,3 +10,9 @@ At 5b6689a with Zig 0.15.2 on an AMD EPYC 9V74 cloud guest (two CPU quota, concu
 |minimal-repeat.csv|198332|5068|6350|35352|
 
 The guest was shared with other work. Tail variability and fixture size preclude a performance target. Peak RSS, range retrieval, large documents, mobile and ZIP comparisons remain unmeasured.
+
+## Indexed exercise lookup
+
+Run `zig build bench -Doptimize=ReleaseSafe -- exercise` twice. Each CSV separates opening the 9,456-byte synthetic document from the first query and 1,000 subsequent queries. Each query starts with an empty 64 KiB arena, reuses the reader's 16 KiB decoded cache and 256 KiB scratch buffer, resolves printed page 7, scopes problem 1 to its first boundary and loads the instructions, subparts and figure reference. Media bytes are excluded. The source is an in-memory range adapter. Request and byte counts measure what crosses that adapter. Arena usage excludes the directory, cache, scratch, stack and allocator overhead. These timings include cloud CPU scheduling noise and exclude network and disk latency.
+
+The two exercise-8 runs on the Linux x86_64 AMD EPYC 9V74 guest used Zig 0.15.2 with a two-CPU quota. Opening took two reads and 4,096 bytes, followed by 20 reads and 2,856 bytes per query. The eight cache slots evicted the working set even though the cache had spare bytes. Every repeated query incurred the same 20 reads. The arena used 7,768 bytes.

@@ -20,7 +20,7 @@ mkdir -p httpz
 tar xf http.tgz -C httpz --strip-components=1
 patch --batch --fuzz=0 -p1 -d httpz < ../native/httpz-shutdown.patch
 fetch cmake.tar.gz 5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz
-fetch zlib-1.4.tar.gz 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584 https://zlib.net/fossils/zlib-1.4.tar.gz
+fetch zlib-1.4.tar.gz 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584 https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz https://zlib.net/fossils/zlib-1.4.tar.gz
 fetch libxml2-2.15.4.tar.xz 98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821 https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
 fetch libzip-1.12.1.tar.xz c40062022a1963c80573d48f6070792297cecd7c6bffe3aefcac0d8b9bee8913 https://libzip.org/download/libzip-1.12.1.tar.xz
 for archive in cmake.tar.gz zlib-1.4.tar.gz libxml2-2.15.4.tar.xz libzip-1.12.1.tar.xz; do tar xf "$archive"; done

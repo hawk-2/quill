@@ -567,29 +567,7 @@ test "independent Zstandard textbook frames reconstruct the exact canonical raw 
     try q.validate.correction(prior, rewritten, scratch, .{});
 }
 
-const Trace = struct {
-    data: []const u8,
-    requests: usize = 0,
-    transferred: usize = 0,
-    fault: enum { none, short, changed } = .none,
-
-    fn source(self: *Trace) q.reader.Source {
-        return .{ .context = self, .size = self.data.len, .readFn = fetch };
-    }
-
-    fn fetch(ctx: *const anyopaque, offset: u64, dst: []u8) q.reader.Source.Error!usize {
-        const self: *Trace = @ptrCast(@alignCast(@constCast(ctx)));
-        self.requests += 1;
-        switch (self.fault) {
-            .short => return dst.len - 1,
-            .changed => return error.RevisionChanged,
-            .none => {},
-        }
-        try q.reader.Source.bytes(self.data).read(offset, dst);
-        self.transferred += dst.len;
-        return dst.len;
-    }
-};
+const Trace = @import("trace.zig").Trace;
 
 test "lazy opening and bounded cache avoid unrelated reads and reject source changes" {
     var trace = Trace{ .data = golden };
