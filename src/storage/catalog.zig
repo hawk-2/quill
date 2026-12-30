@@ -1,0 +1,146 @@
+const std = @import("std");
+const q = @import("quilldoc");
+const fs = @import("firestore.zig");
+const auth = @import("../auth/policy.zig");
+const IdentityPlatform = @import("../auth/identity.zig").IdentityPlatform;
+const catalog = @import("../catalog/publication.zig");
+const Allocator = std.mem.Allocator;
+
+pub const Member = struct {
+    state: fs.Text,
+    expires_at: ?fs.Integer = null,
+    administrator: fs.Flag = fs.flag(false),
+    operator: fs.Flag = fs.flag(false),
+    moderator: fs.Flag = fs.flag(false),
+
+    pub fn decode(self: Member) !auth.Membership {
+        return .{ .state = std.meta.stringToEnum(@FieldType(auth.Membership, "state"), self.state.stringValue) orelse return error.InvalidMembership, .expires_at = if (self.expires_at) |expiry| try expiry.as(i64) else null, .administrator = self.administrator.booleanValue, .operator = self.operator.booleanValue, .moderator = self.moderator.booleanValue };
+    }
+};
+
+pub fn memberKey(uid: []const u8) [64]u8 {
+    return std.fmt.bytesToHex(q.hash(uid), .lower);
+}
+
+pub const Access = struct {
+    identity: IdentityPlatform,
+    db: fs.Firestore,
+
+    pub fn authority(self: *Access) auth.Authority {
+        return .{ .context = self, .verify = verify, .membership = membership };
+    }
+    fn verify(ctx: *anyopaque, a: Allocator, token: []const u8) !auth.Identity {
+        const self: *Access = @ptrCast(@alignCast(ctx));
+        return self.identity.verify(a, token, std.time.timestamp());
+    }
+    fn membership(ctx: *anyopaque, a: Allocator, uid: []const u8) !?auth.Membership {
+        const self: *Access = @ptrCast(@alignCast(ctx));
+        const doc = (try self.db.get(a, Member, "memberships", &memberKey(uid), null)) orelse return null;
+        return try doc.fields.decode();
+    }
+};
+
+const Pointer = struct { revision: fs.Text, search: fs.Text };
+const Generation = struct {
+    // Private publisher-only record. Large content and indexes remain in GCS.
+    validated: fs.Flag,
+    withdrawn: fs.Flag,
+    publication: fs.Text,
+    fn decode(self: Generation, a: Allocator, document: q.Id, target: Pointer) !catalog.Publication {
+        if (!self.validated.booleanValue or self.withdrawn.booleanValue) return error.NotFound;
+        const pubrec = try std.json.parseFromSliceLeaky(catalog.Publication, a, self.publication.stringValue, .{});
+        if (!std.mem.eql(u8, &document, &pubrec.document) or !matches(target, .{ .revision = pubrec.revision, .search = pubrec.search.digest })) return error.InvalidArtifact;
+        try pubrec.readable();
+        return pubrec;
+    }
+};
+
+fn matches(p: Pointer, expected: catalog.Expectation) bool {
+    return std.mem.eql(u8, p.revision.stringValue, &std.fmt.bytesToHex(expected.revision, .lower)) and std.mem.eql(u8, p.search.stringValue, &std.fmt.bytesToHex(expected.search, .lower));
+}
+fn generationKey(a: Allocator, document: q.Id, target: Pointer) ![]const u8 {
+    if (target.revision.stringValue.len != 32 or target.search.stringValue.len != 64) return error.InvalidArtifact;
+    return std.fmt.allocPrint(a, "{s}_{s}_{s}", .{ std.fmt.bytesToHex(document, .lower), target.revision.stringValue, target.search.stringValue });
+}
+
+pub const Publications = struct {
+    allocator: Allocator,
+    db: fs.Firestore,
+    pub fn catalogApi(self: *Publications) catalog.Catalog {
+        return .{ .context = self, .list = list, .current = current, .commit = commit };
+    }
+
+    fn list(ctx: *anyopaque, a: Allocator, _: []const u8, limit: u8, cursor: ?[]const u8) !catalog.Page {
+        const self: *Publications = @ptrCast(@alignCast(ctx));
+        if (limit == 0 or limit > 25) return error.BadRequest;
+        const prefix = try std.fmt.allocPrint(a, "/v1/projects/{s}/databases/(default)/documents/documents", .{try @import("google.zig").segment(a, self.db.project)});
+        const page = if (cursor) |value| try std.mem.concat(a, u8, &.{ "&pageToken=", try @import("google.zig").segment(a, value) }) else "";
+        const path = try std.fmt.allocPrint(a, "{s}?pageSize={d}{s}", .{ prefix, limit, page });
+        const r = try self.db.transport.call(a, .{ .service = .firestore, .method = .GET, .path = path, .limit = 131072 });
+        if (r.status == 400) return error.BadRequest;
+        if (r.status != 200) return error.FirestoreUnavailable;
+        const List = struct { documents: []const fs.Document(Pointer) = &.{}, nextPageToken: ?[]const u8 = null };
+        const data = try std.json.parseFromSliceLeaky(List, a, r.body, .{ .ignore_unknown_fields = true });
+        if (data.documents.len > limit) return error.InvalidResponse;
+        const out = try a.alloc(catalog.Publication, data.documents.len);
+        var n: usize = 0;
+        for (data.documents) |doc| {
+            const base = prefix[4..];
+            if (doc.name.len != base.len + 33 or !std.mem.startsWith(u8, doc.name, base) or doc.name[base.len] != '/') return error.InvalidResponse;
+            var id: q.Id = undefined;
+            _ = try std.fmt.hexToBytes(&id, doc.name[base.len + 1 ..]);
+            const key = try generationKey(a, id, doc.fields);
+            const g = (try self.db.get(a, Generation, "publication_generations", key, null)) orelse return error.InvalidArtifact;
+            out[n] = g.fields.decode(a, id, doc.fields) catch |err| switch (err) {
+                error.NotFound => continue,
+                else => return err,
+            };
+            n += 1;
+        }
+        return .{ .items = out[0..n], .next = data.nextPageToken };
+    }
+    fn current(ctx: *anyopaque, a: Allocator, _: []const u8, document: q.Id) !?catalog.Publication {
+        const self: *Publications = @ptrCast(@alignCast(ctx));
+        const p = (try self.db.get(a, Pointer, "documents", &std.fmt.bytesToHex(document, .lower), null)) orelse return null;
+        const key = try generationKey(a, document, p.fields);
+        const g = (try self.db.get(a, Generation, "publication_generations", key, null)) orelse return error.InvalidArtifact;
+        return try g.fields.decode(a, document, p.fields);
+    }
+
+    fn commit(ctx: *anyopaque, uid: []const u8, expected: ?catalog.Expectation, candidate: catalog.Publication) !void {
+        const self: *Publications = @ptrCast(@alignCast(ctx));
+        try candidate.readable();
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const membership = (try tx.get(Member, "memberships", &memberKey(uid))) orelse return error.Forbidden;
+        const member = try membership.fields.decode();
+        if (member.state != .approved or (!member.operator and !member.administrator) or (member.expires_at != null and member.expires_at.? <= std.time.timestamp())) return error.Forbidden;
+        const doc = std.fmt.bytesToHex(candidate.document, .lower);
+        const revision = std.fmt.bytesToHex(candidate.revision, .lower);
+        const search = std.fmt.bytesToHex(candidate.search.digest, .lower);
+        const target = Pointer{ .revision = fs.text(&revision), .search = fs.text(&search) };
+        const prior = try tx.get(Pointer, "documents", &doc);
+        const key = try generationKey(a, candidate.document, target);
+        const generation = (try tx.get(Generation, "publication_generations", key)) orelse return error.NotStaged;
+        const staged = try generation.fields.decode(a, candidate.document, target);
+        if (!std.mem.eql(u8, &candidate.artifact.digest, &staged.artifact.digest) or candidate.artifact.generation != staged.artifact.generation) return error.InvalidArtifact;
+        if (prior) |p| {
+            if (matches(p.fields, .{ .revision = candidate.revision, .search = candidate.search.digest })) return;
+            if (!matches(p.fields, expected orelse return error.Conflict)) return error.Conflict;
+        } else if (expected != null) return error.Conflict;
+        const audit_key = q.hash(try std.mem.concat(a, u8, &.{ key, if (prior) |p| p.updateTime else "initial" }));
+        const actor = memberKey(uid);
+        const pointer = .{ .name = try self.db.name(a, "documents", &doc), .fields = target };
+        const audit = .{ .name = try self.db.name(a, "publication_events", &std.fmt.bytesToHex(audit_key, .lower)), .fields = .{
+            .actor = fs.text(&actor),
+            .generation = fs.text(key),
+            .previous = fs.text(if (prior) |p| p.fields.revision.stringValue else ""),
+            .previous_search = fs.text(if (prior) |p| p.fields.search.stringValue else ""),
+            .timestamp = try fs.Integer.from(a, std.time.timestamp()),
+        } };
+        try tx.commit(.{ .{ .update = pointer }, .{ .update = audit, .currentDocument = .{ .exists = false } } });
+    }
+};

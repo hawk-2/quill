@@ -64,6 +64,11 @@ pub fn build(b: *std.Build) void {
     backend.addImport("quilldoc", core);
     backend.addImport("httpz", httpz);
     integration.addImport("backend", backend);
+    const api = b.createModule(.{ .root_source_file = b.path("src/server/main.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    api.addImport("backend", backend);
+    api.addImport("httpz", httpz);
+    const server = b.addExecutable(.{ .name = "quill-api", .root_module = api });
+    b.step("api", "Build the Quill HTTP service").dependOn(&b.addInstallArtifact(server, .{}).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = integration })).step);
     const bench = b.createModule(.{ .root_source_file = b.path("tests/conformance/bench.zig"), .target = target, .optimize = optimize });
     bench.addImport("quilldoc", core);

@@ -78,6 +78,11 @@ const Fixture = struct {
         if (!std.mem.eql(u8, uid, "personal-account")) return null;
         return .{ .state = if (get(ctx).revoked.load(.acquire)) .revoked else .approved };
     }
+    fn list(ctx: *anyopaque, a: std.mem.Allocator, uid: []const u8, _: u8, _: ?[]const u8) !backend.catalog.Page {
+        const items = try a.alloc(backend.catalog.Publication, 1);
+        items[0] = (try current(ctx, a, uid, .{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 })).?;
+        return .{ .items = items, .next = null };
+    }
     fn current(_: *anyopaque, _: std.mem.Allocator, _: []const u8, id: [16]u8) !?backend.catalog.Publication {
         if (id[15] != 1) return null;
         var revision = id;
@@ -124,7 +129,7 @@ test "authenticated catalog and revision ranges enforce revocation and object ge
     var f = Fixture{};
     var app = backend.App{
         .authority = .{ .context = &f, .verify = Fixture.verify, .membership = Fixture.membership },
-        .publications = .{ .context = &f, .current = Fixture.current, .commit = Fixture.commit },
+        .publications = .{ .context = &f, .list = Fixture.list, .current = Fixture.current, .commit = Fixture.commit },
         .objects = .{ .context = &f, .read = Fixture.read },
         .max_range = 4,
     };
@@ -144,6 +149,8 @@ test "authenticated catalog and revision ranges enforce revocation and object ge
     const auth = "Authorization: Bearer fixture\r\n";
     const range = auth ++ "Range: bytes=2-5\r\n";
     try expectResponse(address, document, "", 401, "Unauthorized");
+    try expectResponse(address, "/v1/documents?limit=1", auth, 200, "\"title\":\"Study\"");
+    try expectResponse(address, "/v1/documents?limit=26", auth, 400, "BadRequest");
     try expectResponse(address, document, auth, 200, "\"requires_original\":true");
     try expectResponse(address, path, range, 206, "\r\n\r\ncdef");
     try expectResponse(address, path, auth ++ "Range: bytes=0-6\r\n", 416, "BadRange");
@@ -234,4 +241,87 @@ test "Identity Platform checks issuer, expiry, provider and revocation without e
     try std.testing.expectError(error.Unauthorized, provider.verify(a, token, 20));
     backend_mock.status = 400;
     try std.testing.expectError(error.Unauthorized, provider.verify(a, token, 20));
+}
+
+const FirestoreFixture = struct {
+    const fs = backend.firestore;
+    candidate: backend.catalog.Publication,
+    revoked: bool = false,
+    withdrawn: bool = false,
+    active: bool = false,
+    aborted: usize = 0,
+    commits: usize = 0,
+
+    fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
+        const self: *FirestoreFixture = @ptrCast(@alignCast(ctx));
+        try std.testing.expectEqual(.firestore, r.service);
+        const prefix = "/v1/projects/quill/databases/(default)/documents";
+        try std.testing.expect(std.mem.startsWith(u8, r.path, prefix));
+        const op = r.path[prefix.len..];
+        if (std.mem.eql(u8, op, ":beginTransaction")) {
+            try std.testing.expectEqualStrings("{\"options\":{\"readWrite\":{}}}", r.body.?);
+            return .{ .status = 200, .body = "{\"transaction\":\"a+/=\"}" };
+        }
+        if (std.mem.eql(u8, op, ":rollback")) {
+            self.aborted += 1;
+            return .{ .status = 200, .body = "{}" };
+        }
+        if (std.mem.eql(u8, op, ":commit")) {
+            const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
+            try std.testing.expectEqualStrings("a+/=", value.object.get("transaction").?.string);
+            const writes = value.object.get("writes").?.array.items;
+            try std.testing.expectEqual(2, writes.len);
+            try std.testing.expect(std.mem.indexOf(u8, r.body.?, "publication_events/") != null);
+            try std.testing.expect(!writes[1].object.get("currentDocument").?.object.get("exists").?.bool);
+            self.active = true;
+            self.commits += 1;
+            return .{ .status = 200, .body = "{\"commitTime\":\"2026-01-01T00:00:00Z\"}" };
+        }
+        const end = std.mem.indexOfScalar(u8, r.path, '?') orelse r.path.len;
+        if (end != r.path.len) try std.testing.expectEqualStrings("?transaction=a%2B%2F%3D", r.path[end..]);
+        const name = r.path[4..end];
+        if (std.mem.startsWith(u8, op, "/memberships/")) {
+            return reply(a, name, .{ .state = fs.text(if (self.revoked) "revoked" else "approved"), .operator = fs.flag(true) });
+        }
+        if (std.mem.startsWith(u8, op, "/documents/")) {
+            if (!self.active) return .{ .status = 404, .body = "" };
+            return reply(a, name, .{ .revision = fs.text(&std.fmt.bytesToHex(self.candidate.revision, .lower)), .search = fs.text(&std.fmt.bytesToHex(self.candidate.search.digest, .lower)) });
+        }
+        if (std.mem.startsWith(u8, op, "/publication_generations/")) {
+            const payload = try std.json.Stringify.valueAlloc(a, self.candidate, .{});
+            return reply(a, name, .{ .validated = fs.flag(true), .withdrawn = fs.flag(self.withdrawn), .publication = fs.text(payload) });
+        }
+        return error.UnexpectedRequest;
+    }
+    fn reply(a: std.mem.Allocator, name: []const u8, fields: anytype) !backend.google.Reply {
+        return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, .{ .name = name, .fields = fields, .updateTime = "v1" }, .{}) };
+    }
+};
+
+test "Firestore publication checks roles and generation, commits audit and retries safely" {
+    const a = std.testing.allocator;
+    var fixture = Fixture{};
+    const doc = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    const candidate = (try Fixture.current(&fixture, a, "author", doc)).?;
+    var backend_mock = FirestoreFixture{ .candidate = candidate };
+    const db = backend.firestore.Firestore{ .project = "quill", .transport = .{ .context = &backend_mock, .send = FirestoreFixture.send } };
+    var adapter = backend.cloud_catalog.Publications{ .allocator = a, .db = db };
+    const catalog = adapter.catalogApi();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const temp = arena.allocator();
+    var access = backend.cloud_catalog.Access{ .db = db, .identity = .{ .project = "quill", .api_key = "test", .transport = db.transport } };
+    const authority = access.authority();
+    try std.testing.expect((try authority.membership(authority.context, temp, "author")).?.operator);
+    try std.testing.expectError(error.Conflict, catalog.commit(catalog.context, "author", .{ .revision = doc, .search = candidate.search.digest }, candidate));
+    try catalog.commit(catalog.context, "author", null, candidate);
+    try catalog.commit(catalog.context, "author", null, candidate);
+    try std.testing.expectEqual(1, backend_mock.commits);
+    const live = (try catalog.current(catalog.context, temp, "reader", doc)).?;
+    try std.testing.expectEqual(candidate.revision, live.revision);
+    backend_mock.revoked = true;
+    try std.testing.expectError(error.Forbidden, catalog.commit(catalog.context, "author", null, candidate));
+    backend_mock.withdrawn = true;
+    try std.testing.expectError(error.NotFound, catalog.current(catalog.context, temp, "reader", doc));
+    try std.testing.expectEqual(3, backend_mock.aborted);
 }

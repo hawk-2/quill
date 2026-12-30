@@ -10,9 +10,31 @@ pub const App = struct {
     publications: catalog.Catalog,
     objects: storage.Store,
     max_range: usize,
+    fn list(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        self.listPage(req, res) catch |err| try failure(res, err);
+    }
+    fn listPage(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        res.header("Cache-Control", "private, no-store, no-transform");
+        const principal = try self.authority.authenticate(req.arena, req.header("authorization"), std.time.timestamp());
+        const params = try req.query();
+        const limit = std.fmt.parseInt(u8, params.get("limit") orelse "10", 10) catch return error.BadRequest;
+        if (limit == 0 or limit > 25) return error.BadRequest;
+        const cursor = params.get("cursor");
+        if (cursor) |s| if (s.len == 0 or s.len > 2048) return error.BadRequest;
+        const page = try self.publications.list(self.publications.context, req.arena, principal.uid, limit, cursor);
+        if (page.items.len > limit) return error.InvalidResponse;
+        const Summary = struct { document: []const u8, revision: []const u8, title: []const u8, edition: []const u8, verification: []const u8, requires_original: bool };
+        const out = try req.arena.alloc(Summary, page.items.len);
+        for (page.items, out) |p, *item| {
+            try p.readable();
+            item.* = .{ .document = try req.arena.dupe(u8, &std.fmt.bytesToHex(p.document, .lower)), .revision = try req.arena.dupe(u8, &std.fmt.bytesToHex(p.revision, .lower)), .title = p.title, .edition = p.edition, .verification = @tagName(p.state), .requires_original = p.requiresOriginal() };
+        }
+        return res.json(.{ .items = out, .next = page.next }, .{});
+    }
 
     pub fn routes(server: *httpz.Server(*App)) !void {
         var router = try server.router(.{});
+        router.get("/v1/documents", list, .{});
         router.get("/v1/documents/:document", describe, .{});
         router.get("/v1/documents/:document/revisions/:revision/content", content, .{});
         router.get("/v1/documents/:document/revisions/:revision/original", original, .{});

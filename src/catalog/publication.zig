@@ -46,8 +46,10 @@ pub const Publication = struct {
 };
 
 pub const Expectation = struct { revision: q.Id, search: q.Hash };
+pub const Page = struct { items: []const Publication, next: ?[]const u8 };
 pub const Catalog = struct {
     context: *anyopaque,
+    list: *const fn (*anyopaque, std.mem.Allocator, []const u8, u8, ?[]const u8) anyerror!Page,
     // Returned strings borrow the request arena or immutable adapter data.
     current: *const fn (*anyopaque, std.mem.Allocator, []const u8, q.Id) anyerror!?Publication,
     // Transaction checks current operator rights and the expected pointer.

@@ -5,3 +5,5 @@ pub const App = @import("server/app.zig").App;
 pub const google = @import("storage/google.zig");
 pub const Gcs = @import("storage/gcs.zig").Gcs;
 pub const IdentityPlatform = @import("auth/identity.zig").IdentityPlatform;
+pub const firestore = @import("storage/firestore.zig");
+pub const cloud_catalog = @import("storage/catalog.zig");
