@@ -49,6 +49,7 @@ const Generation = struct {
     fn decode(self: Generation, a: Allocator, document: q.Id, target: Pointer) !catalog.Publication {
         if (!self.validated.booleanValue or self.withdrawn.booleanValue) return error.NotFound;
         const pubrec = try std.json.parseFromSliceLeaky(catalog.Publication, a, self.publication.stringValue, .{});
+        if (pubrec.state == .authored) return error.InvalidArtifact;
         if (!std.mem.eql(u8, &document, &pubrec.document) or !matches(target, .{ .revision = pubrec.revision, .search = pubrec.search.digest })) return error.InvalidArtifact;
         try pubrec.readable();
         return pubrec;

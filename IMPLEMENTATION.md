@@ -241,3 +241,11 @@ Local zig build test api passed 62/62 including state transitions and Firestore 
 ### M5 in progress — structural REST retrieval
 
 Added a bounded QuillDoc range adapter over immutable object storage, explicit scene mappings in publication metadata and a revision-pinned POST search route. Requests require a current membership and readable publication. Results carry semantic IDs and byte spans. Local zig build test api passed 62/62 including the real httpz loopback route resolving page 7 problem 1 over the compressed fixture and rejecting a missing namespace. No inference or external request occurred.
+
+### M5 in progress — local and GCP execution
+
+The local execution request adds a separate quill-local binary to keep development credentials and local files outside the GCP startup path. Both entry points share httpz, authorization policy, publication checks, range serving, structural search and job transitions. Local mode uses one loopback operator with a fresh secret on each startup, validated read-only files and atomic per-job JSON records behind a process lock. The synthetic exercise is authored content. The cloud catalog rejects this development state. The web range source and decoder worker accept a caller-supplied bearer token for trusted HTTPS and loopback URLs.
+
+Local verification on Linux passed 62/62 Zig tests with both executables built. A smoke run of bun run dev served the synthetic catalog on a custom port and directory. Running quill-api without configuration returned MissingConfiguration. The separate-process Bun test passed 19 assertions covering credential permissions and rotation, an explicit file catalog, WASM asset reads, structural lookup, job idempotency and restart persistence, and rejection of unreviewed content without an original. Live GCP access and deployment remain untested. Local mode has no automatic job dispatch, cloud synchronization, multi-user directory or model calls.
+
+Bun lint, build, type checking and the conformance and integration command passed with 4 integration tests and 52 assertions.

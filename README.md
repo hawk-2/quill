@@ -99,3 +99,16 @@ Build both native dependency sets as described above. Run `zig build install ing
 For a trusted local job, run `bash native/ingest.sh job.pb source > draft.quilldoc` with a new output path. Only consume output on success. The launcher uses the pinned build image locally, mounts three read-only files, drops capabilities, runs as uid 65534, disables networking and sets process limits. Its private staging directory is removed on exit. Keep temporary storage private. The checkout and cloud credentials are never mounted into the parser. Set QUILL_INGEST_SECONDS, QUILL_INGEST_CPU_SECONDS or QUILL_INGEST_ADDRESS_BYTES to adjust the defaults of 120 wall seconds, 90 CPU seconds and 1536 MiB virtual address space. These are local limits awaiting corpus measurements.
 
 The internal IngestDraft protobuf comes from a trusted operator or future catalog dispatcher. Never accept it from a public upload. Bind it to a registered object generation and BLAKE3 digest. Persist UUIDv7 identities before dispatch, with the document root first. A simple PDF then takes boundary and paragraph IDs per page and an explicit page namespace. EPUB takes retained semantic blocks in spine preorder and optional publisher passage paths. Include source, count, nesting and inflation limits. The worker emits an unreviewed initial revision only. The launcher stages output until successful worker exit. No job state, corrections, publication decision or inference request is written.
+
+## Run the API locally or on GCP
+
+After `bash native/prepare.sh`, export `PATH="$PWD/.tools:$PATH"` and run `bun run dev` from the repository root. This starts the loopback API on port 8080 with a synthetic book. No cloud account is needed at runtime. To build a standalone local executable, run `zig build local` and start `zig-out/bin/quill-local`.
+
+In a second terminal in the same directory, list the catalog without putting the secret in the curl command line.
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat .quill-local/.token)" |
+  curl -fsS -H @- http://127.0.0.1:8080/v1/documents
+```
+
+For GCP, build with `zig build api` and run `zig-out/bin/quill-api` with an attached service account and the settings in [the API guide](docs/API.md). The two binaries share routes. The cloud binary has no local authentication fallback. Neither command provisions infrastructure or starts the frontend.

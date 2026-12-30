@@ -2,7 +2,7 @@ import { QuillDoc, QuillDocError } from "./index";
 import { httpSource } from "./http";
 
 export type Request =
-  | { op: "open"; wasm: ArrayBuffer; url: string }
+  | { op: "open"; wasm: ArrayBuffer; url: string; token?: string }
   | { op: "chunk"; id: number; kind: number }
   | { op: "close" };
 
@@ -32,7 +32,11 @@ async function execute(request: Request) {
         current = undefined;
         active = new AbortController();
         const module = await WebAssembly.compile(request.wasm);
-        const source = await httpSource(request.url, active.signal);
+        const source = await httpSource(
+          request.url,
+          active.signal,
+          request.token,
+        );
         current = await QuillDoc.open(module, source);
         worker.postMessage({ ok: true });
         break;

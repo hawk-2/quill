@@ -7,6 +7,18 @@ const catalog = @import("../catalog/publication.zig");
 const storage = @import("../storage/artifacts.zig");
 
 pub const App = struct {
+    pub fn listen(self: *App, a: std.mem.Allocator, address: httpz.Config.AddressConfig) !void {
+        var server = try httpz.Server(*App).init(a, .{
+            .address = address,
+            .workers = .{ .count = 2, .min_conn = 2, .max_conn = 32, .retain_allocated_bytes = 65536 },
+            .thread_pool = .{ .count = 4, .backlog = 32 },
+            .request = .{ .buffer_size = 16384, .max_body_size = 128 << 10, .max_header_count = 48, .max_query_count = 16 },
+            .timeout = .{ .request = 30, .keepalive = 10, .request_count = 128 },
+        }, self);
+        defer server.deinit();
+        try App.routes(&server);
+        try server.listen();
+    }
     authority: auth.Authority,
     publications: catalog.Catalog,
     objects: storage.Store,

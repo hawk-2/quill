@@ -8,9 +8,11 @@ async function request(
   length: number,
   signal?: AbortSignal,
   expected?: { size: bigint; etag: string },
+  token?: string,
 ) {
   const end = offset + BigInt(length) - 1n;
   const headers = new Headers({ Range: `bytes=${offset}-${end}` });
+  if (token !== undefined) headers.set("Authorization", "Bearer " + token);
   if (expected) headers.set("If-Match", expected.etag);
   const response = await fetch(url, {
     headers,
@@ -71,8 +73,21 @@ async function request(
 export async function httpSource(
   url: string,
   signal?: AbortSignal,
+  token?: string,
 ): Promise<RangeSource> {
-  const first = await request(url, 0n, headerSize, signal);
+  if (token !== undefined) {
+    const target = new URL(url);
+    if (
+      target.protocol !== "https:" &&
+      !(
+        target.protocol === "http:" &&
+        ["127.0.0.1", "localhost", "[::1]"].includes(target.hostname)
+      )
+    )
+      throw new QuillDocError("Io");
+    url = target.href;
+  }
+  const first = await request(url, 0n, headerSize, signal, undefined, token);
   return {
     size: first.size,
     async read(offset, length) {
@@ -85,7 +100,7 @@ export async function httpSource(
       )
         throw new QuillDocError("Io");
       if (offset === 0n && length === headerSize) return first.bytes.slice();
-      return (await request(url, offset, length, signal, first)).bytes;
+      return (await request(url, offset, length, signal, first, token)).bytes;
     },
   };
 }

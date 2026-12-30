@@ -21,7 +21,7 @@ pub const Publication = struct {
     artifact: Artifact,
     original: ?Artifact,
     search: Artifact,
-    state: enum { candidate, unreviewed, reported, verified, corrected, incorrect, withdrawn },
+    state: enum { authored, candidate, unreviewed, reported, verified, corrected, incorrect, withdrawn },
     hunter_distribution: bool,
     original_display: bool,
     scenes: []const @import("assignment").Scene = &.{},
@@ -36,7 +36,7 @@ pub const Publication = struct {
                 const original = self.original orelse return error.NotFound;
                 try original.check();
             },
-            .verified, .corrected => {},
+            .authored, .verified, .corrected => {},
         }
         try self.artifact.check();
         try self.search.check();

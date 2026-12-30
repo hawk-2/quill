@@ -7,10 +7,11 @@
     "web/packages/*"
   ],
   "scripts": {
+    "dev": "zig build dev",
     "format": "zig fmt src tests build.zig build.zig.zon && prettier --write package.json web benchmarks/*.ts tests/**/*.ts tsconfig.json",
     "lint": "zig fmt --check src tests build.zig build.zig.zon && prettier --check package.json web benchmarks/*.ts tests/**/*.ts tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "test": "zig build install proto wasm && bun tests/conformance/golden.ts && bun test tests/integration",
+    "test": "zig build install proto wasm local && bun tests/conformance/golden.ts && bun test tests/integration",
     "build": "zig build proto wasm && bun run typecheck"
   },
   "devDependencies": {

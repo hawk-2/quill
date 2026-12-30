@@ -67,6 +67,14 @@ pub fn build(b: *std.Build) void {
     const api = b.createModule(.{ .root_source_file = b.path("src/server/main.zig"), .target = target, .optimize = optimize, .link_libc = true });
     api.addImport("backend", backend);
     api.addImport("httpz", httpz);
+    const local = b.createModule(.{ .root_source_file = b.path("src/server/local.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    local.addImport("backend", backend);
+    local.addImport("quilldoc", core);
+    local.addAnonymousImport("example", .{ .root_source_file = b.path("tests/conformance/compressed.quilldoc") });
+    const local_api = b.addExecutable(.{ .name = "quill-local", .root_module = local });
+    b.step("local", "Build loopback-only Quill server").dependOn(&b.addInstallArtifact(local_api, .{}).step);
+    const dev = b.addRunArtifact(local_api);
+    b.step("dev", "Run Quill locally without cloud credentials").dependOn(&dev.step);
     const server = b.addExecutable(.{ .name = "quill-api", .root_module = api });
     b.step("api", "Build the Quill HTTP service").dependOn(&b.addInstallArtifact(server, .{}).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = integration })).step);

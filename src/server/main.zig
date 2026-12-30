@@ -1,5 +1,4 @@
 const std = @import("std");
-const httpz = @import("httpz");
 const backend = @import("backend");
 
 /// Use the attached Cloud Run service account. Never forward the requesting
@@ -64,14 +63,5 @@ pub fn main() !void {
     var gcs = backend.Gcs{ .allocator = a, .transport = transport, .bucket = bucket };
     var jobs = backend.JobStore{ .db = db };
     var app = backend.App{ .jobs = jobs.api(), .authority = access.authority(), .publications = catalog.catalogApi(), .objects = gcs.store(), .max_range = 16 << 20 };
-    var server = try httpz.Server(*backend.App).init(a, .{
-        .address = if (std.posix.getenv("K_SERVICE") != null) .all(port) else .localhost(port),
-        .workers = .{ .count = 2, .min_conn = 2, .max_conn = 32, .retain_allocated_bytes = 65536 },
-        .thread_pool = .{ .count = 4, .backlog = 32 },
-        .request = .{ .buffer_size = 16384, .max_body_size = 128 << 10, .max_header_count = 48, .max_query_count = 16 },
-        .timeout = .{ .request = 30, .keepalive = 10, .request_count = 128 },
-    }, &app);
-    defer server.deinit();
-    try backend.App.routes(&server);
-    try server.listen();
+    try app.listen(a, if (std.posix.getenv("K_SERVICE") != null) .all(port) else .localhost(port));
 }
