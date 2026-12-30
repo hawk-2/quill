@@ -161,3 +161,9 @@ The planner keeps PDFium order and uses line gaps, column transitions, heading-s
 Printed page namespaces are supplied by the edition. An explicit correction overrides PDF metadata, then unambiguous margin candidates are considered. Margin strings are tentative, including Roman-character sequences, and require review. No labels are synthesized from physical ordinals.
 
 Local ReleaseSafe passed the prior 15/15 ingestion tests including inert image extraction. Combined Debug now passed 69/69, including region coverage, overlap independence, line and region caps, scan fallback, conflicting margins and label precedence. Hosted run 52749397126 covers b41aeff, before region planning. Remaining work includes document-level assembly, diagram extraction, real worker resource isolation, source authorization and representative evaluation.
+
+### M3 in progress — initial revision packing
+
+Added src/ingest/pack.zig. It consumes preorder v1 records with caller-persisted UUIDs, source anchors, passage paths, page spans, exercise scopes and inert asset bytes. It builds and sorts the eight native indexes, segments large lists, deduplicates and splits assets, groups semantic records around 256 KiB, and runs full validation before returning output. Fixed initial root chunk IDs 2–9 allow deterministic page allocation. Inputs, output, directory, validation scratch and allocation budget belong to the caller. The worker must supply a bounded allocator.
+
+Local Debug zig build test passed 51/51. Two new cases compare complete repeated builds and read passages, deduplicated assets, pages and scoped problems back through the shared reader. Local ReleaseSafe native ingestion tests passed 17/17 before the packer. These are prepared record tests. Mapping raw EPUB/PDF content into records, persistent job identity allocation and end-to-end ingestion are outstanding.
