@@ -66,6 +66,7 @@ pub fn build(b: *std.Build) void {
     backend.addImport("quilldoc", core);
     backend.addImport("httpz", httpz);
     integration.addImport("backend", backend);
+    integration.addAnonymousImport("prior_book", .{ .root_source_file = b.path("tests/conformance/previous.quilldoc") });
     const api = b.createModule(.{ .root_source_file = b.path("src/server/main.zig"), .target = target, .optimize = optimize, .link_libc = true });
     api.addImport("backend", backend);
     api.addImport("httpz", httpz);
@@ -77,6 +78,11 @@ pub fn build(b: *std.Build) void {
     b.step("local", "Build loopback-only Quill server").dependOn(&b.addInstallArtifact(local_api, .{}).step);
     const dev = b.addRunArtifact(local_api);
     b.step("dev", "Run Quill locally without cloud credentials").dependOn(&dev.step);
+    const validator = b.createModule(.{ .root_source_file = b.path("src/worker/validate_main.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    validator.addImport("backend", backend);
+    validator.addImport("httpz", httpz);
+    const validation_worker = b.addExecutable(.{ .name = "quill-validate", .root_module = validator });
+    b.step("validation-worker", "Build the private validation worker").dependOn(&b.addInstallArtifact(validation_worker, .{}).step);
     const dispatch = b.createModule(.{ .root_source_file = b.path("src/worker/dispatch.zig"), .target = target, .optimize = optimize, .link_libc = true });
     dispatch.addImport("backend", backend);
     const dispatcher = b.addExecutable(.{ .name = "quill-dispatch", .root_module = dispatch });

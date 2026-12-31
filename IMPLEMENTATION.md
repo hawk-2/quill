@@ -309,3 +309,11 @@ Local zig build test api local dispatch proto passed 73/73 tests. Synthetic tran
 ### M5 and M6 in progress — abandoned lease recovery
 
 quill-dispatch now scans up to 32 expired leases before each dispatch pass and rechecks the current job transactionally. Recovery clears the lease, blocks ambiguous model outcomes and exhausted attempts, and checks approval before restoring deterministic work. The dispatcher now needs update access for region jobs. Local zig build test api local dispatch passed 74/74 including renewal races, repeat recovery, approval withdrawal and both inference stages. This was synthetic transport verification. Live Firestore permissions and behavior remain untested.
+
+### M5 and M6 in progress — private validation worker
+
+Added quill-validate and a bounded httpz endpoint for StageDelivery requests. Only Cloud Run IAM is intended to authenticate the invoker. Deployment must enforce private ingress and an invoker binding restricted to the queue account. No public API or quill-local route was added. The dispatcher currently selects validation stages only. The worker verifies a configuration-bound plan, claims the expected fence and checks pinned candidate and predecessor bytes, registered original hash, IDs, structure and revision mappings. Completion remains separate from publication. The 900 second lease, 256 MiB per file and 128 MiB scratch limits are provisional. Unlike the lazy reader, this full validation pass holds the files in memory.
+
+Local zig build test api local dispatch validation-worker proto passed 75/75. A real httpz loopback test exercised two identical Protobuf deliveries with synthetic Firestore and artifact adapters. It observed a single completion and rejected bad content type and malformed input. Direct validation rejected missing predecessor, changed source digest and wrong revision. The standalone binary returned MissingConfiguration without Cloud Run settings. No live invoker authentication, GCS reads or deployment were tested.
+
+Bun lint, build, type checking, conformance and four integration tests passed with 52 assertions.

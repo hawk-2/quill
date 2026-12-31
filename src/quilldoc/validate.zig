@@ -353,7 +353,7 @@ pub fn structure(file: []const u8, scratch: []u8, limits: Limits) !void {
     };
 }
 
-fn readDocument(alloc: Allocator, file: []const u8, previous: ?*const Document, limits: Limits) !Document {
+fn readDocument(alloc: Allocator, file: []const u8, previous: ?*const Document, limits: Limits, binding: ?Binding) !Document {
     const h = try w.verifyLayout(alloc, file, limits.layout);
     var doc = Document{ .header = h, .alloc = alloc, .remaining = limits.references, .asset_budget = limits.layout.decoded_bytes, .scan_budget = limits.semantic_scan_bytes };
     try doc.load(file, h, limits);
@@ -363,6 +363,14 @@ fn readDocument(alloc: Allocator, file: []const u8, previous: ?*const Document, 
     const sources = try f.get(9, .array);
     const ids = try alloc.alloc(u32, @intCast(sources.n));
     const m = try s.Manifest.parse(raw, h, ids);
+    if (binding) |expected| {
+        if (!std.mem.eql(u8, &h.document, &expected.document) or !std.mem.eql(u8, &h.revision, &expected.revision) or (m.previous != null) != (previous != null)) return error.SourceChanged;
+        var records = m.sources.children();
+        while (records.rest.len != 0) {
+            const source = try s.Source.parse(try records.next());
+            if (std.mem.eql(u8, &source.digest, &expected.source)) break;
+        } else return error.SourceChanged;
+    }
     (try doc.resolve(m.root)).is_root = true;
     for (ids) |id| try doc.sources.put(alloc, id, {});
     for (m.indexes, 1..) |id, k| try doc.index(@enumFromInt(k), id);
@@ -381,8 +389,8 @@ fn readDocument(alloc: Allocator, file: []const u8, previous: ?*const Document, 
 }
 
 fn checkPair(alloc: Allocator, file: []const u8, previous: ?[]const u8, limits: Limits) !void {
-    const prior = if (previous) |bytes| try readDocument(alloc, bytes, null, limits) else null;
-    _ = try readDocument(alloc, file, if (prior) |*doc| doc else null, limits);
+    const prior = if (previous) |bytes| try readDocument(alloc, bytes, null, limits, null) else null;
+    _ = try readDocument(alloc, file, if (prior) |*doc| doc else null, limits, null);
 }
 
 /// Both revisions share a scratch budget. Per-document limits apply separately.
@@ -392,4 +400,15 @@ pub fn correction(previous: []const u8, file: []const u8, scratch: []u8, limits:
         error.OutOfMemory => return error.ResourceLimit,
         else => return err,
     };
+}
+
+pub const Binding = struct { document: q.Id, revision: q.Id, source: q.Hash };
+
+/// Publication validation requires the declared predecessor, when present,
+/// and a registered source matching the trusted ingestion run.
+pub fn bound(file: []const u8, previous: ?[]const u8, expected: Binding, scratch: []u8, limits: Limits) !void {
+    var fixed = std.heap.FixedBufferAllocator.init(scratch);
+    const alloc = fixed.allocator();
+    var prior = if (previous) |bytes| try readDocument(alloc, bytes, null, limits, null) else null;
+    _ = try readDocument(alloc, file, if (prior) |*doc| doc else null, limits, expected);
 }

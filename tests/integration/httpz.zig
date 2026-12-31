@@ -101,7 +101,7 @@ const Fixture = struct {
         const f = get(ctx);
         _ = f.reads.fetchAdd(1, .monotonic);
         if (f.withdraw_on_read) |flag| flag.* = true;
-        const data: []const u8 = f.region_data orelse if (artifact.bytes == 8) "abcdefgh" else @embedFile("book");
+        const data: []const u8 = f.region_data orelse if (std.mem.eql(u8, artifact.object, "prior")) @embedFile("prior_book") else if (artifact.bytes == 8) "abcdefgh" else @embedFile("book");
         @memcpy(dst, data[offset..][0..dst.len]);
         return .{ .generation = if (f.stale.load(.acquire)) 10 else artifact.generation, .offset = offset, .total = artifact.bytes, .count = dst.len };
     }
@@ -270,6 +270,8 @@ const FirestoreFixture = struct {
     commits: usize = 0,
     definition: ?backend.jobs.Input = null,
     previous: ?backend.jobs.Input = null,
+    validation_plan: ?[]const u8 = null,
+    durable: ?std.mem.Allocator = null,
     job: ?[]const u8 = null,
 
     fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
@@ -306,6 +308,7 @@ const FirestoreFixture = struct {
                 try std.testing.expect(std.mem.indexOf(u8, update.get("name").?.string, "/region_jobs/") != null);
                 const fields = update.get("fields").?.object;
                 self.job = fields.get("record").?.object.get("stringValue").?.string;
+                if (self.durable) |allocator| self.job = try allocator.dupe(u8, self.job.?);
                 self.commits += 1;
                 return .{ .status = 200, .body = "{\"commitTime\":\"2026-01-01T00:00:00Z\"}" };
             }
@@ -328,6 +331,7 @@ const FirestoreFixture = struct {
                 if (std.mem.endsWith(u8, name, &std.fmt.bytesToHex(try prior.key(), .lower))) return reply(a, name, .{ .approved = fs.flag(true), .input = fs.text(try std.json.Stringify.valueAlloc(a, prior, .{})), .max_attempts = try fs.Integer.from(a, 2) });
             }
             const input = try std.json.Stringify.valueAlloc(a, self.definition.?, .{});
+            if (self.validation_plan) |plan| return reply(a, name, .{ .approved = fs.flag(!self.withdrawn), .input = fs.text(input), .max_attempts = try fs.Integer.from(a, 2), .validation_plan = fs.text(plan) });
             return reply(a, name, .{ .approved = fs.flag(!self.withdrawn), .input = fs.text(input), .max_attempts = try fs.Integer.from(a, 2) });
         }
         if (std.mem.startsWith(u8, op, "/class_memberships/")) return reply(a, name, .{ .state = fs.text(if (self.in_class) "approved" else "revoked") });
@@ -828,4 +832,61 @@ test "expired lease scan rechecks renewals, withdrawal, retry limits and unknown
             else => try t.expectEqual(.retryable_failure, recovered.state),
         }
     }
+}
+
+test "validation worker binds the registered source, revision and predecessor before completion" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fixture = Fixture{};
+    fixture.book.store(true, .release);
+    const doc = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    const candidate = (try Fixture.current(&fixture, a, "operator", doc)).?;
+    var plan = backend.validation.Plan{ .candidate = candidate.artifact, .previous = candidate.artifact };
+    std.crypto.hash.Blake3.hash(@embedFile("book"), &plan.candidate.digest, .{});
+    plan.previous.?.object = "prior";
+    plan.previous.?.bytes = @embedFile("prior_book").len;
+    std.crypto.hash.Blake3.hash(@embedFile("prior_book"), &plan.previous.?.digest, .{});
+    var input = backend.jobs.Input{ .document = doc, .revision = candidate.revision, .source = undefined, .configuration = try plan.digest(a), .region = .{3} ** 32, .stage = .validate, .parser_versions = "fixture", .schema_version = 1, .model_policy = "off" };
+    std.crypto.hash.Blake3.hash("synthetic original", &input.source, .{});
+    const key = try input.key();
+    var mock = FirestoreFixture{ .candidate = candidate, .definition = input, .validation_plan = try std.json.Stringify.valueAlloc(a, plan, .{}), .durable = a };
+    const objects = backend.artifacts.Store{ .context = &fixture, .read = Fixture.read };
+    var store = backend.JobStore{ .objects = objects, .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = FirestoreFixture.send } } };
+    try t.expectError(error.SourceChanged, backend.validation.validate(objects, .{ .candidate = plan.candidate }, input));
+    input.source[0] ^= 1;
+    try t.expectError(error.SourceChanged, backend.validation.validate(objects, plan, input));
+    input.source[0] ^= 1;
+    input.revision[15] += 1;
+    try t.expectError(error.SourceChanged, backend.validation.validate(objects, plan, input));
+    const api = store.api();
+    _ = try api.perform(api.context, a, "operator", key, .enqueue);
+    const Worker = backend.validation.Worker;
+    var worker = Worker{ .store = store, .worker = doc };
+    {
+        var debug: std.heap.DebugAllocator(.{ .stack_trace_frames = 0, .thread_safe = true }) = .init;
+        defer t.expect(debug.deinit() == .ok) catch @panic("worker leak");
+        var server = try httpz.Server(*Worker).init(debug.allocator(), .{ .address = .localhost(0), .workers = .{ .count = 1, .min_conn = 1, .max_conn = 4 }, .thread_pool = .{ .count = 1, .backlog = 2 }, .request = .{ .max_body_size = 64 } }, &worker);
+        defer server.deinit();
+        try Worker.routes(&server);
+        const listener = try server.listenInNewThread();
+        defer {
+            server.stop();
+            listener.join();
+        }
+        var address: std.net.Address = undefined;
+        var len: std.posix.socklen_t = @sizeOf(std.net.Address);
+        try std.posix.getsockname(server._listener orelse return error.ListenFailed, &address.any, &len);
+        const path = "/internal/stages";
+        const headers = "Content-Type: application/x-protobuf\r\n";
+        const payload = [_]u8{ 10, 32 } ++ key ++ [_]u8{ 16, 1 };
+        try expectRequest(address, path, "", &payload, 415, "no-transform");
+        try expectRequest(address, path, headers, "bad", 400, "no-transform");
+        for (0..2) |_| try expectRequest(address, path, headers, &payload, 204, "no-transform");
+    }
+    try t.expectEqual(3, mock.commits);
+    const completed = try api.perform(api.context, a, "operator", key, .status);
+    try t.expectEqual(.completed, completed.state);
+    try t.expectEqualSlices(u8, &plan.candidate.digest, &completed.receipt.?.digest);
 }

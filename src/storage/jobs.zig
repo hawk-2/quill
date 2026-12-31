@@ -5,7 +5,7 @@ const catalog = @import("catalog.zig");
 const jobs = @import("../worker/jobs.zig");
 const Allocator = std.mem.Allocator;
 
-const Definition = struct { approved: fs.Flag, input: fs.Text, max_attempts: fs.Integer, billing_member: ?fs.Text = null, inference: ?fs.Text = null, solution_request: ?fs.Text = null };
+const Definition = struct { approved: fs.Flag, input: fs.Text, max_attempts: fs.Integer, billing_member: ?fs.Text = null, inference: ?fs.Text = null, solution_request: ?fs.Text = null, validation_plan: ?fs.Text = null };
 const Stored = struct { record: fs.Text };
 pub const Jobs = struct {
     db: fs.Firestore,

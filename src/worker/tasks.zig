@@ -39,9 +39,12 @@ pub const Queue = struct {
     worker_origin: []const u8,
     service_account: []const u8,
 
+    stage: jobs.Stage = .validate,
+
     pub const Submission = enum { created, duplicate };
 
     pub fn submit(self: Queue, a: Allocator, job: jobs.Job) !Submission {
+        if (job.input.stage != self.stage) return error.NotPending;
         if (!job.dispatch_pending or (job.state != .queued and job.state != .retryable_failure) or job.attempts >= job.max_attempts) return error.NotPending;
         if (!std.mem.startsWith(u8, self.worker_origin, "https://") or self.worker_origin.len <= 8 or self.worker_origin.len > 263) return error.InvalidWorker;
         for (self.worker_origin[8..]) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '.') return error.InvalidWorker;
