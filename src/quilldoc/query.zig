@@ -114,17 +114,7 @@ pub const Query = struct {
         if (offset > data.len or len > data.len - offset) return bad;
         if (offset + len > self.scan_budget) return limit;
         self.scan_budget -= offset + len;
-        // Never allow an index to point inside another record's payload.
-        var pos: usize = 0;
-        while (pos < offset) {
-            if (offset - pos < 25) return bad;
-            const size = w.read(u32, data[pos..]);
-            if (size < 25 or size > offset - pos) return bad;
-            pos += size;
-        }
-        const record = try s.Record.parse(data[offset..][0..len], self.run_ends);
-        if (!std.mem.eql(u8, &id, &record.id)) return bad;
-        return record;
+        return recordAt(data, offset, len, id, self.run_ends);
     }
 
     /// Only the immediate predecessor's IDs are meaningful in these maps.
@@ -292,3 +282,18 @@ pub const Query = struct {
         return out[0..used];
     }
 };
+
+pub fn recordAt(data: []const u8, offset: usize, len: usize, id: q.Id, run_ends: []u32) !s.Record {
+    if (offset > data.len or len > data.len - offset) return bad;
+    // Never allow an index to point inside another record's payload.
+    var pos: usize = 0;
+    while (pos < offset) {
+        if (offset - pos < 25) return bad;
+        const size = w.read(u32, data[pos..]);
+        if (size < 25 or size > offset - pos) return bad;
+        pos += size;
+    }
+    const record = try s.Record.parse(data[offset..][0..len], run_ends);
+    if (!std.mem.eql(u8, &id, &record.id)) return bad;
+    return record;
+}

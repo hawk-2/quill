@@ -13,7 +13,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     wasm_module.addImport("quilldoc", formatModule(b, browser, .ReleaseSafe, false));
-    wasm_module.export_symbol_names = &.{ "inputPtr", "inputCapacity", "outputPtr", "validate", "openHeader", "openDirectory", "findEntry", "decode" };
+    wasm_module.export_symbol_names = &.{ "inputPtr", "inputCapacity", "outputPtr", "validate", "openHeader", "openDirectory", "findEntry", "decode", "project" };
     const wasm = b.addExecutable(.{ .name = "quilldoc", .root_module = wasm_module });
     wasm.entry = .disabled;
     wasm.wasi_exec_model = .reactor;

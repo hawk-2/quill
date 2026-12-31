@@ -104,6 +104,8 @@ test("HTTP ranges keep one strong validator and WASM verifies compressed bytes",
       expect(await send({ op: "open", wasm: moduleBytes, url })).toEqual({
         ok: true,
       });
+      const root = await send({ op: "node" });
+      expect(root.ok && root.node?.kind).toBe("document");
       const result = await send({ op: "chunk", id: 60, kind: 5 });
       expect(result.ok && result.bytes).toEqual(first);
       mode = "changed";
@@ -124,4 +126,31 @@ test("HTTP ranges keep one strong validator and WASM verifies compressed bytes",
   } finally {
     server.stop(true);
   }
+});
+
+test("WASM follows paged node references and reuses verified chunks", async () => {
+  let reads = 0;
+  const book = await QuillDoc.open(decoder, {
+    size: BigInt(textbook.length),
+    async read(offset, length) {
+      reads++;
+      return textbook.slice(Number(offset), Number(offset) + length);
+    },
+  });
+  const root = await book.node();
+  expect(root.kind).toBe("document");
+  expect(root.children[2]).toBe("01900000000070008000000000000006");
+  const problem = await book.node(root.children[2]);
+  expect(problem).toMatchObject({
+    kind: "problem",
+    label: "1",
+    text: "Show why",
+  });
+  expect((await book.node(problem.children[1])).text).toBe("B");
+  const before = reads;
+  expect(await book.node(problem.id)).toEqual(problem);
+  expect(reads).toBe(before);
+  await expect(
+    book.node("019000000000700080000000000000ff"),
+  ).rejects.toMatchObject({ code: "UnresolvedReference" });
 });

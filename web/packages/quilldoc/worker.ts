@@ -1,13 +1,14 @@
-import { QuillDoc, QuillDocError } from "./index";
+import { type SemanticNode, QuillDoc, QuillDocError } from "./index";
 import { httpSource } from "./http";
 
 export type Request =
   | { op: "open"; wasm: ArrayBuffer; url: string; token?: string }
+  | { op: "node"; id?: string }
   | { op: "chunk"; id: number; kind: number }
   | { op: "close" };
 
 export type Reply =
-  | { ok: true; bytes?: Uint8Array }
+  | { ok: true; bytes?: Uint8Array; node?: SemanticNode }
   | { ok: false; code: QuillDocError["code"] | "Busy" | "Closed" };
 
 const worker = globalThis as unknown as {
@@ -39,6 +40,14 @@ async function execute(request: Request) {
         );
         current = await QuillDoc.open(module, source);
         worker.postMessage({ ok: true });
+        break;
+      }
+      case "node": {
+        if (!current) {
+          worker.postMessage({ ok: false, code: "Closed" });
+          break;
+        }
+        worker.postMessage({ ok: true, node: await current.node(request.id) });
         break;
       }
       case "chunk": {

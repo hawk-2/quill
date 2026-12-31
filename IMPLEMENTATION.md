@@ -337,3 +337,9 @@ Local zig build test passed 77/77. Paired QuillDoc fixtures exercised unchanged 
 Implemented private-by-default highlight and note routes with server-derived anchors, author deletion, retry-safe creation and bounded pagination. Local mode persists private notes across restarts. The Firestore adapter partitions by document and audience, checks membership, class and active publication transactionally, and validates every returned record. Search and annotations share the same bounded reader session implementation. No private context is returned in the annotation list.
 
 Local zig build api local test passed 78/78. Firestore fixtures covered private isolation, malformed cross-partition replies, role checks, class revocation, publication withdrawal and deletion preconditions. Bun lint, build, type checking and conformance passed with four integration tests and 64 assertions. The local process test now covers invalid offsets, conflicting writes, private-only enforcement and persistence. Live Firestore queries, blocking, reporting, moderation and browser selection remain unverified or pending.
+
+### M2 and M8 — semantic WASM lookup
+
+Added manifest root and node lookup to the worker. The Zig WASM projection validates node fences, index pages, record offsets and semantic fields before returning plain text, label, kind, mathematical source, alternative text and child IDs. The native and WASM readers share the record boundary check. The TypeScript reader keeps up to 32 decoded chunks totaling 8 MiB per document. It follows only requested nodes.
+
+Local zig build test wasm passed 78/78. Type checking passed and three decoder tests passed with 39 assertions including a real Web Worker reading the root, indexed problem lookup, child traversal, cache hits and missing IDs. The returned representation is a subset of QuillDoc and does not yet include inline styling, image bytes or all table attributes.
