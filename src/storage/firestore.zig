@@ -87,6 +87,10 @@ pub const Transaction = struct {
         if (self.finished) return error.TransactionClosed;
         return self.db.get(self.arena, Fields, collection, key, self.id);
     }
+    pub fn runQuery(self: Transaction, query: anytype) ![]const u8 {
+        if (self.finished) return error.TransactionClosed;
+        return self.db.rpc(self.arena, "runQuery", .{ .structuredQuery = query, .transaction = self.id });
+    }
     pub fn abort(self: *Transaction) void {
         if (self.finished) return;
         self.finished = true;

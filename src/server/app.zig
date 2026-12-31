@@ -25,6 +25,7 @@ pub const App = struct {
     max_range: usize,
     jobs: ?jobs_api.Api = null,
     accounts: ?@import("../auth/accounts.zig").Api = null,
+    annotations: ?@import("../collaboration/annotations.zig").Api = null,
 
     fn approveRequest(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
         self.membership(req, res, .approve) catch |err| try failure(res, err);
@@ -105,11 +106,18 @@ pub const App = struct {
         router.delete("/v1/jobs/:job", jobRequest, .{});
         router.get("/v1/documents", list, .{});
         router.get("/v1/documents/:document", describe, .{});
+        const notes = "/v1/documents/:document/revisions/:revision/annotations";
+        router.get(notes, annotation, .{});
+        router.put(notes ++ "/:annotation", annotation, .{});
+        router.delete(notes ++ "/:annotation", annotation, .{});
         router.post("/v1/documents/:document/revisions/:revision/search", search, .{});
         router.get("/v1/documents/:document/revisions/:revision/content", content, .{});
         router.get("/v1/documents/:document/revisions/:revision/original", original, .{});
     }
 
+    fn annotation(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        self.serve(req, res, .annotations) catch |err| try failure(res, err);
+    }
     fn search(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
         self.serve(req, res, .search) catch |err| try failure(res, err);
     }
@@ -123,7 +131,7 @@ pub const App = struct {
         self.serve(req, res, .original) catch |err| try failure(res, err);
     }
 
-    fn serve(self: *App, req: *httpz.Request, res: *httpz.Response, kind: enum { metadata, content, original, search }) !void {
+    fn serve(self: *App, req: *httpz.Request, res: *httpz.Response, kind: enum { metadata, content, original, search, annotations }) !void {
         res.header("Cache-Control", "private, no-store, no-transform");
         res.header("X-Content-Type-Options", "nosniff");
         const principal = try self.authority.authenticate(req.arena, req.header("authorization"), std.time.timestamp());
@@ -146,6 +154,7 @@ pub const App = struct {
         }
         const revision = try parseId(req.param("revision"));
         if (!std.mem.eql(u8, &revision, &publication.revision)) return error.SourceChanged;
+        if (kind == .annotations) return @import("annotations.zig").serve(self.annotations orelse return error.NotFound, self.objects, principal.uid, publication, req, res);
         if (kind == .search) return @import("search.zig").resolve(self.objects, publication, req, res);
         const artifact = if (kind == .original) blk: {
             if (!publication.original_display) return error.NotFound;
@@ -170,7 +179,7 @@ pub const App = struct {
     }
 };
 
-fn parseId(input: ?[]const u8) !q.Id {
+pub fn parseId(input: ?[]const u8) !q.Id {
     const s = input orelse return error.BadRequest;
     if (s.len != 32) return error.BadRequest;
     var id: q.Id = undefined;
@@ -181,7 +190,7 @@ fn parseId(input: ?[]const u8) !q.Id {
 
 fn failure(res: *httpz.Response, err: anyerror) !void {
     const status: u16 = switch (err) {
-        error.BadRequest => 400,
+        error.BadRequest, error.InvalidAnchor, error.InvalidAnnotation => 400,
         error.Unauthorized => 401,
         error.Forbidden => 403,
         error.NotFound => 404,

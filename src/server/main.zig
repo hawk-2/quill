@@ -22,6 +22,7 @@ pub fn main() !void {
     var catalog = backend.cloud_catalog.Publications{ .allocator = a, .db = db };
     var gcs = backend.Gcs{ .allocator = a, .transport = transport, .bucket = bucket };
     var jobs = backend.JobStore{ .db = db, .objects = gcs.store() };
-    var app = backend.App{ .accounts = access.accountsApi(), .jobs = jobs.api(), .authority = access.authority(), .publications = catalog.catalogApi(), .objects = gcs.store(), .max_range = 16 << 20 };
+    var notes = backend.Annotations{ .db = db };
+    var app = backend.App{ .annotations = notes.api(), .accounts = access.accountsApi(), .jobs = jobs.api(), .authority = access.authority(), .publications = catalog.catalogApi(), .objects = gcs.store(), .max_range = 16 << 20 };
     try app.listen(a, if (std.posix.getenv("K_SERVICE") != null) .all(port) else .localhost(port));
 }

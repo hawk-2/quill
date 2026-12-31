@@ -331,3 +331,9 @@ Added transactional membership revocation with a current administrator check, up
 Added a bounded revision-map lookup to the native query session and a collaboration anchor module. Capture retains exact text and up to 32 context bytes on each side at UTF-8 boundaries. Resolution checks content hashes first, then uses the immediate predecessor's explicit mappings or preserved logical ID. Multiple matches, deletions and selections spanning more than one replacement do not move the annotation automatically. Selection size is provisionally limited to 4096 bytes. Strings borrow the query arena.
 
 Local zig build test passed 77/77. Paired QuillDoc fixtures exercised unchanged and merged nodes, split and deleted selections, forged exact text, ambiguity and multibyte offsets. Persistence and client integration remain pending.
+
+### M7 in progress — scoped annotation persistence
+
+Implemented private-by-default highlight and note routes with server-derived anchors, author deletion, retry-safe creation and bounded pagination. Local mode persists private notes across restarts. The Firestore adapter partitions by document and audience, checks membership, class and active publication transactionally, and validates every returned record. Search and annotations share the same bounded reader session implementation. No private context is returned in the annotation list.
+
+Local zig build api local test passed 78/78. Firestore fixtures covered private isolation, malformed cross-partition replies, role checks, class revocation, publication withdrawal and deletion preconditions. Bun lint, build, type checking and conformance passed with four integration tests and 64 assertions. The local process test now covers invalid offsets, conflicting writes, private-only enforcement and persistence. Live Firestore queries, blocking, reporting, moderation and browser selection remain unverified or pending.

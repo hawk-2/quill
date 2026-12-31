@@ -127,6 +127,46 @@ test("local catalog, authorized WASM reads and persistent operator jobs without 
         expect(await result.json()).toMatchObject({
           matches: [{ node: "01900000000070008000000000000006" }],
         });
+        const annotations = base + "/annotations";
+        const id = "01900000000070008000000000000040";
+        const selection = {
+          node: "01900000000070008000000000000006",
+          start: 0,
+          end: 4,
+          text: "Check the reasoning",
+        };
+        const put = (value: typeof selection) =>
+          fetch(annotations + "/" + id, {
+            method: "PUT",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify(value),
+          });
+        if (!restart) {
+          expect((await put({ ...selection, end: 1000 })).status).toBe(400);
+          expect((await put(selection)).status).toBe(204);
+          expect((await put(selection)).status).toBe(204);
+          expect((await put({ ...selection, text: "different" })).status).toBe(
+            409,
+          );
+        }
+        expect(
+          (await fetch(annotations + "?visibility=hunter", { headers })).status,
+        ).toBe(403);
+        const notes = await fetch(annotations, { headers });
+        expect(notes.status).toBe(200);
+        expect(await notes.json()).toMatchObject({
+          items: [{ id, ...selection, mine: true }],
+          next: null,
+        });
+        if (restart) {
+          expect(
+            (await fetch(annotations + "/" + id, { method: "DELETE", headers }))
+              .status,
+          ).toBe(204);
+          expect(
+            await (await fetch(annotations, { headers })).json(),
+          ).toMatchObject({ items: [] });
+        }
         let state = "queued";
         for (const method of restart
           ? ["GET", "DELETE", "GET"]

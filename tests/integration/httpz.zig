@@ -939,3 +939,89 @@ test "annotation anchors resolve exact text across validated revision mappings o
     const ambiguous = try Anchor.fromRecord(old.header.document, old.header.revision, try q.schema.Record.parse(repeated, &ends), 0, 1);
     try t.expectError(error.AmbiguousAnchor, ambiguous.resolve(&after));
 }
+
+test "annotation partitions prevent private leakage and enforce active class membership and author deletion" {
+    const t = std.testing;
+    const notes = backend.annotations;
+    const fs = backend.firestore;
+    const Mock = struct {
+        base: FirestoreFixture,
+        saved: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
+        wrong_partition: bool = false,
+        fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (std.mem.endsWith(u8, r.path, ":commit")) {
+                const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
+                const writes = value.object.get("writes").?.array.items;
+                try t.expectEqual(1, writes.len);
+                const write = writes[0].object;
+                const precondition = write.get("currentDocument").?.object;
+                if (write.get("update")) |doc| {
+                    try t.expect(!precondition.get("exists").?.bool);
+                    const fields = doc.object.get("fields").?.object;
+                    self.saved = .{ .name = doc.object.get("name").?.string, .fields = .{ .record = fs.text(fields.get("record").?.object.get("stringValue").?.string), .partition = fs.text(fields.get("partition").?.object.get("stringValue").?.string) }, .updateTime = "v1" };
+                } else {
+                    try t.expectEqualStrings(self.saved.?.name, write.get("delete").?.string);
+                    try t.expectEqualStrings("v1", precondition.get("updateTime").?.string);
+                    self.saved = null;
+                }
+                self.base.commits += 1;
+                return .{ .status = 200, .body = "{\"commitTime\":\"ok\"}" };
+            }
+            if (std.mem.endsWith(u8, r.path, ":runQuery")) {
+                const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
+                try t.expectEqualStrings("a+/=", value.object.get("transaction").?.string);
+                const query = value.object.get("structuredQuery").?.object;
+                const p = query.get("where").?.object.get("fieldFilter").?.object.get("value").?.object.get("stringValue").?.string;
+                if (self.saved) |doc| if (self.wrong_partition or std.mem.eql(u8, p, doc.fields.partition.stringValue)) return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, .{.{ .document = doc }}, .{}) };
+                return .{ .status = 200, .body = "[]" };
+            }
+            if (std.mem.indexOf(u8, r.path, "/annotations/") != null) {
+                if (self.saved) |doc| if (std.mem.startsWith(u8, r.path[4..], doc.name)) return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, doc, .{}) };
+                return .{ .status = 404, .body = "" };
+            }
+            return FirestoreFixture.send(&self.base, a, r);
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fixture = Fixture{};
+    const doc = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    const candidate = (try Fixture.current(&fixture, a, "member", doc)).?;
+    var mock = Mock{ .base = .{ .candidate = candidate, .active = true } };
+    var adapter = backend.Annotations{ .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = Mock.send } } };
+    const api = adapter.api();
+    var author = notes.Scope{ .document = doc, .revision = candidate.revision, .member = .{1} ** 32 };
+    var peer = author;
+    peer.member = .{2} ** 32;
+    var note = notes.Note{ .id = doc, .author = author.member, .partition = try author.partition(), .anchor = .{ .document = doc, .revision = candidate.revision, .node = doc, .content = .{3} ** 32, .start = 0, .end = 1, .exact = "a", .prefix = "", .suffix = "" }, .text = "personal" };
+    _ = try api.perform(api.context, a, author, .{ .put = note });
+    _ = try api.perform(api.context, a, author, .{ .put = note });
+    try t.expectEqual(1, mock.base.commits);
+    try t.expectEqual(0, (try api.perform(api.context, a, peer, .{ .list = null })).len);
+    mock.wrong_partition = true;
+    try t.expectError(error.InvalidAnnotation, api.perform(api.context, a, peer, .{ .list = null }));
+    mock.wrong_partition = false;
+    _ = try api.perform(api.context, a, author, .{ .remove = note.id });
+    for ([_]notes.Visibility{ .class, .hunter }) |visibility| {
+        author.visibility = visibility;
+        author.class_id = if (visibility == .class) doc else null;
+        peer.visibility = visibility;
+        peer.class_id = author.class_id;
+        note.partition = try author.partition();
+        if (visibility == .class) try t.expectError(error.Forbidden, api.perform(api.context, a, author, .{ .put = note }));
+        mock.base.in_class = true;
+        _ = try api.perform(api.context, a, author, .{ .put = note });
+        try t.expectEqual(1, (try api.perform(api.context, a, peer, .{ .list = null })).len);
+        try t.expectError(error.Forbidden, api.perform(api.context, a, peer, .{ .remove = note.id }));
+        mock.base.in_class = false;
+        if (visibility == .class) try t.expectError(error.Forbidden, api.perform(api.context, a, peer, .{ .list = null }));
+        mock.base.in_class = true;
+        mock.base.withdrawn = true;
+        try t.expectError(error.NotFound, api.perform(api.context, a, peer, .{ .list = null }));
+        mock.base.withdrawn = false;
+        _ = try api.perform(api.context, a, author, .{ .remove = note.id });
+        mock.base.in_class = false;
+    }
+}

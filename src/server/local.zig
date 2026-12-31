@@ -54,6 +54,49 @@ const Local = struct {
     definitions: []const Definition,
     const Definition = struct { input: backend.jobs.Input, max_attempts: u16 };
 
+    const notes = backend.annotations;
+    fn annotations(ctx: *anyopaque, a: Allocator, scope: notes.Scope, action: notes.Action) ![]const notes.Note {
+        const self = get(ctx);
+        if (scope.visibility != .private or !std.mem.eql(u8, &scope.member, &q.hash("local-operator"))) return error.Forbidden;
+        self.guard.lock();
+        defer self.guard.unlock();
+        const path = try std.fmt.allocPrint(a, ".annotations-{s}.json", .{std.fmt.bytesToHex(try scope.partition(), .lower)});
+        const raw = self.dir.readFileAlloc(a, path, 8 << 20) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+        const items = if (raw) |json| try std.json.parseFromSliceLeaky([]notes.Note, a, json, .{}) else &.{};
+        for (items) |item| try item.check(scope);
+        const id = switch (action) {
+            .put => |note| note.id,
+            .remove => |key| key,
+            .list => |cursor| cursor orelse .{0} ** 16,
+        };
+        var i: usize = 0;
+        while (i < items.len and std.mem.order(u8, &items[i].id, &id) == .lt) i += 1;
+        const exists = i < items.len and std.mem.eql(u8, &items[i].id, &id);
+        if (action == .list) {
+            if (exists) i += 1;
+            return items[i..@min(items.len, i + notes.page_size)];
+        }
+        var updated: std.ArrayList(notes.Note) = .empty;
+        try updated.appendSlice(a, items[0..i]);
+        if (action == .put) {
+            try action.put.check(scope);
+            if (exists) {
+                if (!items[i].same(action.put)) return error.Conflict;
+                return &.{};
+            }
+            if (items.len >= 512) return error.ResourceLimit;
+            try updated.append(a, action.put);
+        } else if (!exists) return &.{};
+        try updated.appendSlice(a, items[i + @as(usize, @intFromBool(exists)) ..]);
+        const json = try std.json.Stringify.valueAlloc(a, updated.items, .{});
+        if (json.len > 8 << 20) return error.ResourceLimit;
+        try write(self.dir, path, json);
+        return &.{};
+    }
+
     fn job(ctx: *anyopaque, a: Allocator, uid: []const u8, key: q.Hash, action: backend.jobs.Action) !backend.jobs.Job {
         if (!std.mem.eql(u8, uid, "local-operator")) return error.Forbidden;
         const self = get(ctx);
@@ -216,6 +259,7 @@ pub fn main() !void {
     }
     try write(dir, ".token", &local.token);
     var app = backend.App{
+        .annotations = .{ .context = &local, .perform = Local.annotations },
         .jobs = .{ .context = &local, .perform = Local.job },
         .authority = .{ .local_only = true, .context = &local, .verify = Local.verify, .membership = Local.member },
         .publications = .{ .context = &local, .list = Local.list, .current = Local.current, .commit = Local.commit },
