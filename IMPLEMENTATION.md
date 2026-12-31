@@ -249,3 +249,7 @@ The local execution request adds a separate quill-local binary to keep developme
 Local verification on Linux passed 62/62 Zig tests with both executables built. A smoke run of bun run dev served the synthetic catalog on a custom port and directory. Running quill-api without configuration returned MissingConfiguration. The separate-process Bun test passed 19 assertions covering credential permissions and rotation, an explicit file catalog, WASM asset reads, structural lookup, job idempotency and restart persistence, and rejection of unreviewed content without an original. Live GCP access and deployment remain untested. Local mode has no automatic job dispatch, cloud synchronization, multi-user directory or model calls.
 
 Bun lint, build, type checking and the conformance and integration command passed with 4 integration tests and 52 assertions.
+
+### M5 checkpoint integrity
+
+Worker completion now checks authorization and the current lease, releases the transaction, reads the pinned object in ranges up to 1 MiB and compares BLAKE3 before opening the final transaction. The final write rechecks approval and fencing. The receipt limit matches the current 256 MiB GCS upload bound. The API and local builds passed with 63/63 Zig tests, including short final reads, changed generations, corrupted content, approval withdrawal during verification and persisted completion using test transports. Live worker delivery remains pending.

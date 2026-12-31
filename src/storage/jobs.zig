@@ -9,6 +9,7 @@ const Definition = struct { approved: fs.Flag, input: fs.Text, max_attempts: fs.
 const Stored = struct { record: fs.Text };
 pub const Jobs = struct {
     db: fs.Firestore,
+    objects: @import("artifacts.zig").Store,
 
     pub fn api(self: *Jobs) jobs.Api {
         return .{ .context = self, .perform = perform };
@@ -68,6 +69,20 @@ pub const Jobs = struct {
     /// Internal worker use only. Re-read approval and lease inside the same
     /// transaction. Retry a conflict by starting a new transaction.
     pub fn transition(self: Jobs, a: Allocator, key: q.Hash, cmd: jobs.Command) !jobs.Job {
+        if (cmd == .complete) {
+            // Avoid holding a Firestore transaction open during object I/O.
+            // A cancellation or lease change during verification wins below.
+            {
+                var preflight = try self.db.begin(a);
+                defer preflight.abort();
+                _ = try definition(preflight, key);
+                var pending = (try load(preflight, key)) orelse return error.NotFound;
+                try pending.apply(cmd, std.time.timestamp());
+            }
+            const scratch = try a.alloc(u8, @intCast(@min(cmd.complete.receipt.bytes, 1 << 20)));
+            defer a.free(scratch);
+            try self.objects.verify(cmd.complete.receipt, scratch, 256 << 20);
+        }
         var tx = try self.db.begin(a);
         defer tx.abort();
         _ = try definition(tx, key);

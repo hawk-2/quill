@@ -63,6 +63,7 @@ test "concurrent loopback connections preserve request-local query data" {
 
 const backend = @import("backend");
 const Fixture = struct {
+    withdraw_on_read: ?*bool = null,
     book: std.atomic.Value(bool) = .init(false),
     revoked: std.atomic.Value(bool) = .init(false),
     stale: std.atomic.Value(bool) = .init(false),
@@ -98,6 +99,7 @@ const Fixture = struct {
     fn read(ctx: *anyopaque, artifact: backend.catalog.Artifact, offset: u64, dst: []u8) !backend.artifacts.Store.Receipt {
         const f = get(ctx);
         _ = f.reads.fetchAdd(1, .monotonic);
+        if (f.withdraw_on_read) |flag| flag.* = true;
         const data: []const u8 = if (artifact.bytes == 8) "abcdefgh" else @embedFile("book");
         @memcpy(dst, data[offset..][0..dst.len]);
         return .{ .generation = if (f.stale.load(.acquire)) 10 else artifact.generation, .offset = offset, .total = artifact.bytes, .count = dst.len };
@@ -408,7 +410,7 @@ test "Firestore job creation is idempotent and stale worker writes never commit"
     const input = backend.jobs.Input{ .document = doc, .revision = candidate.revision, .source = .{1} ** 32, .configuration = .{2} ** 32, .region = .{3} ** 32, .stage = .validate, .parser_versions = "local", .schema_version = 1, .model_policy = "off" };
     const key = try input.key();
     var mock = FirestoreFixture{ .candidate = candidate, .definition = input };
-    var store = backend.JobStore{ .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = FirestoreFixture.send } } };
+    var store = backend.JobStore{ .objects = .{ .context = &fixture, .read = Fixture.read }, .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = FirestoreFixture.send } } };
     const api = store.api();
     const first = try api.perform(api.context, a, "author", key, .enqueue);
     try std.testing.expect(first.dispatch_pending);
@@ -416,10 +418,41 @@ test "Firestore job creation is idempotent and stale worker writes never commit"
     try std.testing.expectEqual(1, mock.commits);
     const current = try store.transition(a, key, .{ .claim = .{ .worker = doc, .seconds = 90 } });
     try std.testing.expect(!current.dispatch_pending);
+    try std.testing.expectError(error.Integrity, store.transition(a, key, .{ .complete = .{ .lease = current.lease.?, .receipt = candidate.artifact } }));
+    try std.testing.expectEqual(2, mock.commits);
+    var receipt = candidate.artifact;
+    std.crypto.hash.Blake3.hash("abcdefgh", &receipt.digest, .{});
+    fixture.withdraw_on_read = &mock.withdrawn;
+    try std.testing.expectError(error.Forbidden, store.transition(a, key, .{ .complete = .{ .lease = current.lease.?, .receipt = receipt } }));
+    try std.testing.expect(mock.withdrawn);
+    try std.testing.expectEqual(2, mock.commits);
+    fixture.withdraw_on_read = null;
+    mock.withdrawn = false;
+    var success = mock;
+    var writer = store;
+    writer.db.transport.context = &success;
+    const completed = try writer.transition(a, key, .{ .complete = .{ .lease = current.lease.?, .receipt = receipt } });
+    try std.testing.expectEqual(.completed, completed.state);
+    try std.testing.expectEqual(3, success.commits);
+    const persisted = try writer.api().perform(&writer, a, "author", key, .status);
+    try std.testing.expectEqualSlices(u8, &receipt.digest, &persisted.receipt.?.digest);
     const cancelled = try api.perform(api.context, a, "author", key, .cancel);
     try std.testing.expectEqual(.cancelled, cancelled.state);
     try std.testing.expectError(error.StaleLease, store.transition(a, key, .{ .complete = .{ .lease = current.lease.?, .receipt = candidate.artifact } }));
     try std.testing.expectEqual(3, mock.commits);
     mock.withdrawn = true;
     try std.testing.expectError(error.Forbidden, store.transition(a, key, .{ .claim = .{ .worker = doc, .seconds = 90 } }));
+}
+
+test "checkpoint verification hashes every pinned range including a short tail" {
+    var fixture = Fixture{};
+    const store = backend.artifacts.Store{ .context = &fixture, .read = Fixture.read };
+    var artifact = backend.catalog.Artifact{ .bucket = "local", .object = "fixture", .generation = 9, .bytes = 8, .digest = undefined };
+    std.crypto.hash.Blake3.hash("abcdefgh", &artifact.digest, .{});
+    var scratch: [3]u8 = undefined;
+    try std.testing.expectError(error.ArtifactLimit, store.verify(artifact, &scratch, 7));
+    try store.verify(artifact, &scratch, 8);
+    try std.testing.expectEqual(3, fixture.reads.load(.monotonic));
+    fixture.stale.store(true, .release);
+    try std.testing.expectError(error.SourceChanged, store.verify(artifact, &scratch, 8));
 }

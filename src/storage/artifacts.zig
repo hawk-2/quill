@@ -6,6 +6,23 @@ pub const Store = struct {
 
     pub const Receipt = struct { generation: u64, offset: u64, total: u64, count: usize };
 
+    /// Re-read the pinned generation in bounded ranges before recording a checkpoint.
+    pub fn verify(self: Store, artifact: Artifact, scratch: []u8, limit: u64) !void {
+        try artifact.check();
+        if (scratch.len == 0 or artifact.bytes > limit) return error.ArtifactLimit;
+        var hash = std.crypto.hash.Blake3.init(.{});
+        var offset: u64 = 0;
+        while (offset < artifact.bytes) {
+            const part = scratch[0..@min(scratch.len, artifact.bytes - offset)];
+            try self.range(artifact, offset, part);
+            hash.update(part);
+            offset += part.len;
+        }
+        var digest: [32]u8 = undefined;
+        hash.final(&digest);
+        if (!std.mem.eql(u8, &digest, &artifact.digest)) return error.Integrity;
+    }
+
     pub fn range(self: Store, artifact: Artifact, offset: u64, dst: []u8) !void {
         try artifact.check();
         if (dst.len == 0 or offset > artifact.bytes or dst.len > artifact.bytes - offset) return error.BadRange;
