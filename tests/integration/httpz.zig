@@ -111,13 +111,16 @@ fn expectResponse(address: std.net.Address, path: []const u8, headers: []const u
     return expectRequest(address, path, headers, null, code, needle);
 }
 fn expectRequest(address: std.net.Address, path: []const u8, headers: []const u8, body: ?[]const u8, code: u16, needle: []const u8) !void {
+    return expectMethod(address, if (body == null) "GET" else "POST", path, headers, body, code, needle);
+}
+fn expectMethod(address: std.net.Address, method: []const u8, path: []const u8, headers: []const u8, body: ?[]const u8, code: u16, needle: []const u8) !void {
     const client = try std.net.tcpConnectToAddress(address);
     defer client.close();
     const timeout = std.posix.timeval{ .sec = 5, .usec = 0 };
     try std.posix.setsockopt(client.handle, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, std.mem.asBytes(&timeout));
     var req: [1024]u8 = undefined;
     const payload = body orelse "";
-    try client.writeAll(try std.fmt.bufPrint(&req, "{s} {s} HTTP/1.1\r\nHost: localhost\r\n{s}Connection: close\r\nContent-Length: {d}\r\n\r\n{s}", .{ if (body == null) "GET" else "POST", path, headers, payload.len, payload }));
+    try client.writeAll(try std.fmt.bufPrint(&req, "{s} {s} HTTP/1.1\r\nHost: localhost\r\n{s}Connection: close\r\nContent-Length: {d}\r\n\r\n{s}", .{ method, path, headers, payload.len, payload }));
     var buf: [4096]u8 = undefined;
     var n: usize = 0;
     while (n < buf.len) {
@@ -1024,4 +1027,143 @@ test "annotation partitions prevent private leakage and enforce active class mem
         _ = try api.perform(api.context, a, author, .{ .remove = note.id });
         mock.base.in_class = false;
     }
+}
+
+test "approved corrections survive retries and require reconciliation after divergent extraction" {
+    const q = @import("quilldoc");
+    const c = backend.corrections;
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var reader = try q.reader.Reader.open(a, q.reader.Source.bytes(@embedFile("book")), .{}, &.{});
+    defer reader.deinit();
+    var query = try q.query.Query.init(&reader, try a.alloc(u8, 1 << 20), try a.alloc(u8, 1 << 20), .{});
+    var id = reader.header.document;
+    id[15] = 5;
+    const base = try query.node(id);
+    try t.expectEqualStrings("Explain.", base.text);
+    var buf: [128]u8 = undefined;
+    var ends: [16]u32 = undefined;
+    const record = try q.schema.writeRecord(&buf, id, base.kind, "\xa2\x01\x80\x02\x65Prove", &ends);
+    var subject = id;
+    subject[15] = 21;
+    var proposal_id = id;
+    proposal_id[15] = 22;
+    const author = q.hash("personal-account");
+    const actor = q.hash("reviewer");
+    const p = c.Proposal{ .id = proposal_id, .subject = subject, .author = author, .document = reader.header.document, .revision = reader.header.revision, .node = id, .submitted_ms = 1, .reason = "Match the source verb", .before = base.contentHash(), .replacement = record };
+    var appointment = c.Appointment{ .subject = subject, .reviewer = actor, .expires_ms = 10, .revoked = false };
+    const approved = try c.Approval.approve(p, &query, &ends, appointment, actor, 2);
+    const applied = try approved.apply(p.document, base, &ends);
+    try t.expectEqualStrings("Prove", applied.text);
+    try t.expectEqual(base.id, applied.id);
+    try t.expectEqual(applied.contentHash(), (try approved.apply(p.document, applied, &ends)).contentHash());
+    var other: [128]u8 = undefined;
+    const divergent = try q.schema.Record.parse(try q.schema.writeRecord(&other, id, base.kind, "\xa2\x01\x80\x02\x63Why", &ends), &ends);
+    try t.expectError(error.ReconciliationRequired, approved.apply(p.document, divergent, &ends));
+    var stale = p;
+    stale.revision[15] ^= 1;
+    try t.expectError(error.SourceChanged, c.Approval.approve(stale, &query, &ends, appointment, actor, 2));
+    stale = p;
+    stale.before = q.hash("changed");
+    try t.expectError(error.SourceChanged, c.Approval.approve(stale, &query, &ends, appointment, actor, 2));
+    try t.expectError(error.Forbidden, c.Approval.approve(p, &query, &ends, appointment, actor, 10));
+    appointment.revoked = true;
+    try t.expectError(error.Forbidden, c.Approval.approve(p, &query, &ends, appointment, actor, 2));
+    appointment.revoked = false;
+    appointment.subject = id;
+    try t.expectError(error.Forbidden, c.Approval.approve(p, &query, &ends, appointment, actor, 2));
+    appointment.subject = subject;
+    appointment.reviewer = author;
+    try t.expectError(error.Forbidden, c.Approval.approve(p, &query, &ends, appointment, author, 2));
+    const Mock = struct {
+        base: FirestoreFixture,
+        subject_id: q.Id,
+        proposal: ?[]const u8 = null,
+        decision: ?[]const u8 = null,
+        revoked: bool = false,
+        fn send(ctx: *anyopaque, alloc: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            const fs = backend.firestore;
+            const name = r.path[4 .. std.mem.indexOfScalar(u8, r.path, '?') orelse r.path.len];
+            if (std.mem.indexOf(u8, name, "/document_subjects/") != null) return FirestoreFixture.reply(alloc, name, .{ .subject = fs.text(&std.fmt.bytesToHex(self.subject_id, .lower)) });
+            if (std.mem.indexOf(u8, name, "/reviewer_appointments/") != null) return FirestoreFixture.reply(alloc, name, .{ .expires_ms = try fs.Integer.from(alloc, 4102444800000), .revoked = fs.flag(self.revoked) });
+            if (std.mem.endsWith(u8, r.path, ":commit")) {
+                const body = try std.json.parseFromSliceLeaky(std.json.Value, alloc, r.body.?, .{});
+                const writes = body.object.get("writes").?.array.items;
+                try t.expectEqual(1, writes.len);
+                try t.expect(!writes[0].object.get("currentDocument").?.object.get("exists").?.bool);
+                const update = writes[0].object.get("update").?.object;
+                const path = update.get("name").?.string;
+                const target = if (std.mem.indexOf(u8, path, "/corrections/") != null) &self.proposal else &self.decision;
+                try t.expect(target.* == null);
+                target.* = try std.json.Stringify.valueAlloc(alloc, .{ .name = path, .fields = update.get("fields").?, .updateTime = "v1" }, .{});
+                self.base.commits += 1;
+                return .{ .status = 200, .body = "{\"commitTime\":\"ok\"}" };
+            }
+            if (std.mem.indexOf(u8, name, "/corrections/") != null or std.mem.indexOf(u8, name, "/correction_approvals/") != null) {
+                const saved_doc = if (std.mem.indexOf(u8, name, "/corrections/") != null) self.proposal else self.decision;
+                return if (saved_doc) |body| .{ .status = 200, .body = body } else .{ .status = 404, .body = "" };
+            }
+            return FirestoreFixture.send(&self.base, alloc, r);
+        }
+    };
+    var fixture = Fixture{};
+    fixture.book.store(true, .release);
+    const publication = (try Fixture.current(&fixture, a, "member", p.document)).?;
+    var mock = Mock{ .base = .{ .candidate = publication, .active = true }, .subject_id = subject };
+    const store = backend.Corrections{ .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = Mock.send } } };
+    try store.submit(a, author, p, &query);
+    try store.submit(a, author, p, &query);
+    var edited = p;
+    edited.reason = "different";
+    try t.expectError(error.Conflict, store.submit(a, author, edited, &query));
+    try t.expectError(error.Forbidden, store.approve(a, author, p.id, &query));
+    mock.revoked = true;
+    try t.expectError(error.Forbidden, store.approve(a, actor, p.id, &query));
+    mock.revoked = false;
+    mock.base.revoked = true;
+    try t.expectError(error.Forbidden, store.approve(a, actor, p.id, &query));
+    mock.base.revoked = false;
+    mock.subject_id = id;
+    try t.expectError(error.Forbidden, store.approve(a, actor, p.id, &query));
+    mock.subject_id = subject;
+    try store.approve(a, actor, p.id, &query);
+    try store.approve(a, actor, p.id, &query);
+    try t.expectError(error.Conflict, store.approve(a, q.hash("second reviewer"), p.id, &query));
+    try t.expectEqual(2, mock.base.commits);
+    const saved = (try store.approved(a, p.document, p.revision, id)).?;
+    try t.expectEqualStrings("Prove", (try saved.apply(p.document, base, &ends)).text);
+    // Exercise transport decoding and authentication against the same durable
+    // proposal. A retry receives a fresh server time but must not alter it.
+    var app = backend.App{
+        .authority = .{ .context = &fixture, .verify = Fixture.verify, .membership = Fixture.membership },
+        .publications = .{ .context = &fixture, .list = Fixture.list, .current = Fixture.current, .commit = Fixture.commit },
+        .objects = .{ .context = &fixture, .read = Fixture.read },
+        .max_range = 16 << 20,
+        .corrections = store,
+    };
+    var debug: std.heap.DebugAllocator(.{ .stack_trace_frames = 0, .thread_safe = true }) = .init;
+    defer t.expect(debug.deinit() == .ok) catch @panic("correction server leak");
+    var server = try httpz.Server(*backend.App).init(debug.allocator(), .{ .address = .localhost(0), .workers = .{ .count = 1, .min_conn = 1, .max_conn = 4 }, .thread_pool = .{ .count = 1, .backlog = 4 } }, &app);
+    defer server.deinit();
+    try backend.App.routes(&server);
+    const listener = try server.listenInNewThread();
+    defer {
+        server.stop();
+        listener.join();
+    }
+    var address: std.net.Address = undefined;
+    var len: std.posix.socklen_t = @sizeOf(std.net.Address);
+    try std.posix.getsockname(server._listener orelse return error.ListenFailed, &address.any, &len);
+    const path = "/v1/documents/01900000000070008000000000000001/revisions/01900000000070008000000000000017/corrections/01900000000070008000000000000016";
+    const auth = "Authorization: Bearer fixture\r\n";
+    const hex = std.fmt.bytesToHex;
+    var encoded: [256]u8 = undefined;
+    const body = try std.json.Stringify.valueAlloc(a, .{ .subject = &hex(subject, .lower), .node = &hex(id, .lower), .reason = p.reason, .before = &hex(p.before, .lower), .record = std.base64.standard.Encoder.encode(&encoded, record) }, .{});
+    try expectMethod(address, "PUT", path, "", body, 401, "Unauthorized");
+    try expectMethod(address, "PUT", path, auth, "{}", 400, "BadRequest");
+    try expectMethod(address, "PUT", path, auth, body, 204, "no-store");
+    try expectRequest(address, path ++ "/approve", auth, "", 403, "Forbidden");
 }

@@ -118,3 +118,19 @@ Use /v1/documents/{document}/revisions/{revision}/annotations. All operations us
 PUT to the collection path followed by /{annotation} with a new client UUIDv7. Send JSON such as `{"node":"01900000000070008000000000000006","start":0,"end":4,"text":"Check the reasoning"}`. Omit text for a highlight. Offsets are UTF-8 bytes into canonical node text with an exclusive end. The server captures the selected text and context. Selections are limited to 4096 bytes, plain-text notes to 8192 bytes and the request to 16 KiB. Retrying the same selection and note returns 204. Reusing an ID for changed content returns 409. DELETE at that path removes the author's contribution in the selected scope.
 
 GET the collection to read up to ten items in ID order. Pass next as cursor until null. A null node means that the anchor needs manual resolution. Never guess the position. The response omits stored source excerpts, surrounding context and internal account identifiers. Respect requires_original before displaying semantic material. Local notes use an atomic file per document with limits of 512 entries and 8 MiB. They do not synchronize with GCP.
+
+## Same-node corrections
+
+The GCP server accepts PUT at `/v1/documents/{document}/revisions/{revision}/corrections/{correction}`. The final path component is a fresh UUIDv7 in the same compact form as the other IDs. Send a JSON object of up to 128 KiB with the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| subject | Curriculum subject UUIDv7 assigned to the document |
+| node | Existing node UUIDv7 |
+| before | 64 hexadecimal characters of the base QuillDoc node content hash |
+| record | Standard padded Base64 of one complete canonical replacement record |
+| reason | Nonblank UTF-8 explanation up to 2048 bytes |
+
+The replacement must preserve the ID, type and ordered children and must change the content. The server supplies the author and submission time. Identical retries leave the first timestamp intact. An authenticated independently appointed reviewer sends an empty POST to the same path followed by `/approve`. Success returns 204. Changing a proposal or attempting to replace an approval returns 409. A stale base returns 412. A decision records an overlay for a rebuild. Publication still requires a new validated revision and search generation.
+
+Both transactions require active membership, a readable current generation, an authorized original and a matching document_subjects/{document} record with string field subject. A reviewer_appointments/{subject}_{member} document contains integer expires_ms and boolean revoked. The member key is the same internal identity digest used for memberships. Maintain both collections through trusted administration. Contributor requests cannot assign a subject or grant roles. Corrections are create-only by proposal ID. The correction_approvals key joins document, revision and node IDs with underscores. No external access to either collection is intended. The local single-operator binary has no independent reviewer and returns 404 on these routes.

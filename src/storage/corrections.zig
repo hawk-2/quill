@@ -1,0 +1,109 @@
+//! Immutable Firestore proposals and single-winner approvals. Only an
+//! authenticated server principal may supply the actor hash.
+const std = @import("std");
+const q = @import("quilldoc");
+const fs = @import("firestore.zig");
+const catalog = @import("catalog.zig");
+const c = @import("../collaboration/corrections.zig");
+const Allocator = std.mem.Allocator;
+const base64 = std.base64.standard;
+const hex = std.fmt.bytesToHex;
+const equal = std.mem.eql;
+const Fields = struct { metadata: fs.Text, record: fs.Text };
+const Decision = struct { proposal: fs.Text, reviewer: fs.Text, reviewed_ms: fs.Integer };
+const Grant = struct { expires_ms: fs.Integer, revoked: fs.Flag };
+const Subject = struct { subject: fs.Text };
+const proposals = "corrections";
+const approvals = "correction_approvals";
+
+fn parseHex(comptime n: usize, value: []const u8) ![n]u8 {
+    var bytes: [n]u8 = undefined;
+    if (value.len != 2 * n) return error.InvalidResponse;
+    _ = std.fmt.hexToBytes(&bytes, value) catch return error.InvalidResponse;
+    if (!equal(u8, &hex(bytes, .lower), value)) return error.InvalidResponse;
+    return bytes;
+}
+
+fn encode(a: Allocator, p: c.Proposal) !Fields {
+    var meta = p;
+    meta.replacement = "";
+    const dst = try a.alloc(u8, base64.Encoder.calcSize(p.replacement.len));
+    return .{ .metadata = fs.text(try std.json.Stringify.valueAlloc(a, meta, .{})), .record = fs.text(base64.Encoder.encode(dst, p.replacement)) };
+}
+fn decode(a: Allocator, fields: Fields, id: q.Id) !c.Proposal {
+    var p = try std.json.parseFromSliceLeaky(c.Proposal, a, fields.metadata.stringValue, .{});
+    if (!equal(u8, &p.id, &id) or p.replacement.len != 0) return error.InvalidResponse;
+    const record = fields.record.stringValue;
+    const len = try base64.Decoder.calcSizeForSlice(record);
+    if (len > 128 * 1024) return error.ResourceLimit;
+    const data = try a.alloc(u8, len);
+    try base64.Decoder.decode(data, record);
+    p.replacement = data;
+    return p;
+}
+fn decisionKey(a: Allocator, document: q.Id, revision: q.Id, node: q.Id) ![]const u8 {
+    return std.fmt.allocPrint(a, "{s}_{s}_{s}", .{ hex(document, .lower), hex(revision, .lower), hex(node, .lower) });
+}
+fn authorize(tx: fs.Transaction, actor: q.Hash, p: c.Proposal, now: i64) !void {
+    const member = try tx.get(catalog.Member, "memberships", &hex(actor, .lower)) orelse return error.Forbidden;
+    const m = try member.fields.decode();
+    if (m.state != .approved or (m.expires_at != null and m.expires_at.? <= @divFloor(now, 1000))) return error.Forbidden;
+    const active = try catalog.active(tx, p.document, p.revision);
+    try active.readable();
+    if (!active.original_display or active.original == null) return error.Forbidden;
+    const subject = try tx.get(Subject, "document_subjects", &hex(p.document, .lower)) orelse return error.Forbidden;
+    if (!equal(u8, subject.fields.subject.stringValue, &hex(p.subject, .lower))) return error.Forbidden;
+}
+
+pub const Corrections = struct {
+    db: fs.Firestore,
+
+    pub fn submit(self: Corrections, a: Allocator, actor: q.Hash, p: c.Proposal, query: *q.query.Query) !void {
+        if (!equal(u8, &actor, &p.author) or p.submitted_ms > std.time.milliTimestamp()) return error.Forbidden;
+        try p.validateBase(query, try a.alloc(u32, 4096));
+        var submitted = p;
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        try authorize(tx, actor, p, std.time.milliTimestamp());
+        const key = hex(p.id, .lower);
+        if (try tx.get(Fields, proposals, &key)) |doc| {
+            submitted.submitted_ms = (try decode(a, doc.fields, p.id)).submitted_ms;
+            const fields = try encode(a, submitted);
+            if (!equal(u8, fields.metadata.stringValue, doc.fields.metadata.stringValue) or !equal(u8, fields.record.stringValue, doc.fields.record.stringValue)) return error.Conflict;
+            return;
+        }
+        const fields = try encode(a, submitted);
+        try tx.commit(.{.{ .update = .{ .name = try self.db.name(a, proposals, &key), .fields = fields }, .currentDocument = .{ .exists = false } }});
+    }
+
+    pub fn approve(self: Corrections, a: Allocator, actor: q.Hash, id: q.Id, query: *q.query.Query) !void {
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const stored = try tx.get(Fields, proposals, &hex(id, .lower)) orelse return error.NotFound;
+        const p = try decode(a, stored.fields, id);
+        const now = std.time.milliTimestamp();
+        try authorize(tx, actor, p, now);
+        const role_key = try std.fmt.allocPrint(a, "{s}_{s}", .{ hex(p.subject, .lower), hex(actor, .lower) });
+        const grant = try tx.get(Grant, "reviewer_appointments", role_key) orelse return error.Forbidden;
+        const appointment = c.Appointment{ .reviewer = actor, .subject = p.subject, .expires_ms = try grant.fields.expires_ms.as(i64), .revoked = grant.fields.revoked.booleanValue };
+        const result = try c.Approval.approve(p, query, try a.alloc(u32, 4096), appointment, actor, now);
+        const key = try decisionKey(a, p.document, p.revision, p.node);
+        if (try tx.get(Decision, approvals, key)) |doc| {
+            if (!equal(u8, doc.fields.proposal.stringValue, &hex(id, .lower)) or !equal(u8, doc.fields.reviewer.stringValue, &hex(actor, .lower))) return error.Conflict;
+            return;
+        }
+        const fields = Decision{ .proposal = fs.text(&hex(id, .lower)), .reviewer = fs.text(&hex(actor, .lower)), .reviewed_ms = try fs.Integer.from(a, result.reviewed_ms) };
+        try tx.commit(.{.{ .update = .{ .name = try self.db.name(a, approvals, key), .fields = fields }, .currentDocument = .{ .exists = false } }});
+    }
+
+    /// Rebuild workers use immutable decisions for the explicitly pinned base.
+    pub fn approved(self: Corrections, a: Allocator, document: q.Id, revision: q.Id, node: q.Id) !?c.Approval {
+        const key = try decisionKey(a, document, revision, node);
+        const decision = try self.db.get(a, Decision, approvals, key, null) orelse return null;
+        const id = try parseHex(16, decision.fields.proposal.stringValue);
+        const stored = try self.db.get(a, Fields, proposals, &hex(id, .lower), null) orelse return error.InvalidResponse;
+        const p = try decode(a, stored.fields, id);
+        if (!equal(u8, &p.document, &document) or !equal(u8, &p.revision, &revision) or !equal(u8, &p.node, &node)) return error.InvalidResponse;
+        return .{ .proposal = p, .reviewer = try parseHex(32, decision.fields.reviewer.stringValue), .reviewed_ms = try decision.fields.reviewed_ms.as(i64) };
+    }
+};
