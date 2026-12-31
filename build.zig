@@ -77,6 +77,10 @@ pub fn build(b: *std.Build) void {
     b.step("local", "Build loopback-only Quill server").dependOn(&b.addInstallArtifact(local_api, .{}).step);
     const dev = b.addRunArtifact(local_api);
     b.step("dev", "Run Quill locally without cloud credentials").dependOn(&dev.step);
+    const dispatch = b.createModule(.{ .root_source_file = b.path("src/worker/dispatch.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    dispatch.addImport("backend", backend);
+    const dispatcher = b.addExecutable(.{ .name = "quill-dispatch", .root_module = dispatch });
+    b.step("dispatch", "Build the Cloud Tasks reconciliation worker").dependOn(&b.addInstallArtifact(dispatcher, .{}).step);
     const server = b.addExecutable(.{ .name = "quill-api", .root_module = api });
     b.step("api", "Build the Quill HTTP service").dependOn(&b.addInstallArtifact(server, .{}).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = integration })).step);
@@ -176,6 +180,7 @@ pub fn build(b: *std.Build) void {
     const contracts = b.createModule(.{ .root_source_file = bindings.path(b, "quill/v1.pb.zig"), .target = target, .optimize = optimize });
     contracts.addImport("protobuf", b.createModule(.{ .root_source_file = protobuf.path("src/protobuf.zig") }));
     const shard = b.createModule(.{ .root_source_file = b.path("src/search/shard.zig"), .target = target, .optimize = optimize });
+    backend.addImport("quill_proto", contracts);
     shard.addImport("quill_proto", contracts);
     shard.addImport("rank", rank);
     shard.addImport("vector", vectors);

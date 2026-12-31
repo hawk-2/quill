@@ -5,12 +5,14 @@ const Allocator = std.mem.Allocator;
 pub const Service = enum {
     identity,
     firestore,
+    tasks,
     storage,
     vertex,
     fn origin(self: Service) []const u8 {
         return switch (self) {
             .identity => "https://identitytoolkit.googleapis.com",
             .firestore => "https://firestore.googleapis.com",
+            .tasks => "https://cloudtasks.googleapis.com",
             .storage => "https://storage.googleapis.com",
             .vertex => unreachable,
         };

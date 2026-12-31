@@ -14,3 +14,5 @@ pub const models = @import("extraction/models.zig");
 pub const vertex = @import("extraction/vertex.zig");
 pub const solutions = @import("solutions/request.zig");
 pub const extraction = @import("extraction/regions.zig");
+pub const tasks = @import("worker/tasks.zig");
+pub const credentials = @import("storage/credentials.zig");

@@ -676,3 +676,110 @@ test "retry deadline survives persistence, caps delay and never retries unknown 
     try t.expectEqual(.blocked, job.state);
     try t.expect(!job.dispatch_pending);
 }
+
+test "Cloud Tasks resubmission keeps intent until the expected delivery claims its fence" {
+    const t = std.testing;
+    const TaskMock = struct {
+        delivery: ?backend.tasks.Delivery = null,
+        status: u16 = 200,
+        scheduled: bool = false,
+        fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            try t.expectEqual(.tasks, r.service);
+            try t.expectEqual(.POST, r.method);
+            try t.expectEqualStrings("/v2/projects/quill/locations/us-east1/queues/ingest/tasks", r.path);
+            const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
+            const task = value.object.get("task").?.object;
+            const http = task.get("httpRequest").?.object;
+            try t.expectEqualStrings("https://worker.example/internal/stages", http.get("url").?.string);
+            try t.expectEqualStrings("https://worker.example", http.get("oidcToken").?.object.get("audience").?.string);
+            const encoded = http.get("body").?.string;
+            const decoder = std.base64.standard.Decoder;
+            const raw = try a.alloc(u8, try decoder.calcSizeForSlice(encoded));
+            try decoder.decode(raw, encoded);
+            self.delivery = try backend.tasks.Delivery.decode(a, raw);
+            const name = task.get("name").?.string;
+            try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/{s}-{d}", .{ r.path[4..], std.fmt.bytesToHex(self.delivery.?.key, .lower), self.delivery.?.next_fence }), name);
+            if (self.scheduled) try t.expectEqualStrings("2024-02-29T00:00:00Z", task.get("scheduleTime").?.string) else try t.expect(task.get("scheduleTime") == null);
+            return .{ .status = self.status, .body = try std.json.Stringify.valueAlloc(a, .{ .name = name }, .{}) };
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fixture = Fixture{};
+    const doc = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    const candidate = (try Fixture.current(&fixture, a, "operator", doc)).?;
+    const input = backend.jobs.Input{ .document = doc, .revision = candidate.revision, .source = .{1} ** 32, .configuration = .{2} ** 32, .region = .{3} ** 32, .stage = .validate, .parser_versions = "fixture", .schema_version = 1, .model_policy = "off" };
+    const key = try input.key();
+    var mock = FirestoreFixture{ .candidate = candidate, .definition = input };
+    var store = backend.JobStore{ .objects = .{ .context = &fixture, .read = Fixture.read }, .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = FirestoreFixture.send } } };
+    const api = store.api();
+    _ = try api.perform(api.context, a, "operator", key, .enqueue);
+    var tasks = TaskMock{};
+    const queue = backend.tasks.Queue{ .transport = .{ .context = &tasks, .send = TaskMock.send }, .project = "quill", .location = "us-east1", .queue = "ingest", .worker_origin = "https://worker.example", .service_account = "dispatch@quill.iam.gserviceaccount.com" };
+    try t.expectEqual(.created, try store.dispatch(a, key, queue));
+    const first = tasks.delivery.?;
+    try t.expectEqualSlices(u8, &key, &first.key);
+    tasks.status = 409;
+    try t.expectEqual(.duplicate, try store.dispatch(a, key, queue));
+    try t.expectEqual(1, mock.commits);
+    mock.withdrawn = true;
+    try t.expectError(error.Forbidden, store.claimDelivery(a, first, doc, 60));
+    mock.withdrawn = false;
+    const running = try store.claimDelivery(a, first, doc, 60);
+    try t.expectEqual(1, running.fence);
+    try t.expectError(error.ObsoleteDelivery, store.claimDelivery(a, first, doc, 60));
+    try t.expectError(error.NotPending, store.dispatch(a, key, queue));
+    var retry = try store.transition(a, key, .{ .fail = .{ .lease = running.lease.?, .reason = .transient } });
+    try t.expectError(error.ObsoleteDelivery, store.claimDelivery(a, first, doc, 60));
+    retry.retry_at = 1709164800;
+    tasks.status = 200;
+    tasks.scheduled = true;
+    try t.expectEqual(.created, try queue.submit(a, retry));
+    try t.expectEqual(2, tasks.delivery.?.next_fence);
+    try t.expectError(error.InvalidDelivery, backend.tasks.Delivery.decode(a, ""));
+}
+
+test "dispatch scan paginates by document name and rejects stale or foreign cursors" {
+    const t = std.testing;
+    const Mock = struct {
+        resumed: bool = false,
+        foreign: bool = false,
+        repeat: bool = false,
+        fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            try t.expectEqualStrings("/v1/projects/quill/databases/(default)/documents:runQuery", r.path);
+            const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
+            const query = value.object.get("structuredQuery").?.object;
+            const filter = query.get("where").?.object.get("fieldFilter").?.object;
+            try t.expectEqualStrings("dispatch_pending", filter.get("field").?.object.get("fieldPath").?.string);
+            try t.expect(filter.get("value").?.object.get("booleanValue").?.bool);
+            const first = "projects/quill/databases/(default)/documents/region_jobs/" ++ ("1" ** 64);
+            if (self.resumed) {
+                const cursor = query.get("startAt").?.object;
+                try t.expect(!cursor.get("before").?.bool);
+                try t.expectEqualStrings(first, cursor.get("values").?.array.items[0].object.get("referenceValue").?.string);
+                if (!self.repeat) return .{ .status = 200, .body = "[{\"readTime\":\"now\"}]" };
+            } else try t.expect(query.get("startAt") == null);
+            const name: []const u8 = if (self.foreign) "projects/other/databases/(default)/documents/region_jobs/" ++ ("1" ** 64) else first;
+            return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, .{.{ .document = .{ .name = name } }}, .{}) };
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fixture = Fixture{};
+    var mock = Mock{};
+    const store = backend.JobStore{ .objects = .{ .context = &fixture, .read = Fixture.read }, .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = Mock.send } } };
+    try t.expectError(error.BadRequest, store.pending(a, null, 101));
+    const keys = try store.pending(a, null, 1);
+    try t.expectEqual(1, keys.len);
+    mock.resumed = true;
+    try t.expectEqual(0, (try store.pending(a, keys[0], 1)).len);
+    mock.repeat = true;
+    try t.expectError(error.InvalidResponse, store.pending(a, keys[0], 1));
+    mock.resumed = false;
+    mock.foreign = true;
+    try t.expectError(error.InvalidResponse, store.pending(a, null, 1));
+}

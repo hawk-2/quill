@@ -35,7 +35,7 @@ jobs:
           zig build
           bash native/epub.sh
           bash native/usearch.sh
-          zig build api local test proto epub-test usearch-test pdfium-headers --summary all
+          zig build api local dispatch test proto epub-test usearch-test pdfium-headers --summary all
           bun run build
           bun run test
           bash native/xapian.sh

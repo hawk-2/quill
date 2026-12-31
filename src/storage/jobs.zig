@@ -9,7 +9,7 @@ const Definition = struct { approved: fs.Flag, input: fs.Text, max_attempts: fs.
 const Stored = struct { record: fs.Text };
 pub const Jobs = struct {
     db: fs.Firestore,
-    objects: @import("artifacts.zig").Store,
+    objects: ?@import("artifacts.zig").Store = null,
 
     pub fn api(self: *Jobs) jobs.Api {
         return .{ .context = self, .perform = perform };
@@ -69,7 +69,7 @@ pub const Jobs = struct {
     fn readCheckpoint(self: Jobs, a: Allocator, plan: extraction.Plan, receipt: Artifact) !extraction.Checkpoint {
         if (receipt.bytes > 1 << 20) return error.OutputLimit;
         const bytes = try a.alloc(u8, @intCast(receipt.bytes));
-        try self.objects.range(receipt, 0, bytes);
+        try (self.objects orelse return error.MissingObjectStore).range(receipt, 0, bytes);
         if (!std.mem.eql(u8, &receipt.digest, &q.hash(bytes))) return error.Integrity;
         const parsed = try extraction.Checkpoint.parse(a, plan.region, bytes);
         for (parsed.output.nodes) |node| if (node.warnings.len != 0) return error.ReviewRequired;
@@ -164,6 +164,69 @@ pub const Jobs = struct {
         return job;
     }
 
+    /// Query only keys. A later dispatch rechecks the full record and approval.
+    /// Resume after the last returned key, even when that job has since run.
+    pub fn pending(self: Jobs, a: Allocator, after: ?q.Hash, limit: u8) ![]const q.Hash {
+        if (limit == 0 or limit > 100) return error.BadRequest;
+        const collection = "region_jobs";
+        const Cursor = struct { before: bool, values: [1]struct { referenceValue: []const u8 } };
+        const cursor: ?Cursor = if (after) |key| .{ .before = false, .values = .{.{ .referenceValue = try self.db.name(a, collection, &std.fmt.bytesToHex(key, .lower)) }} } else null;
+        const field = .{ .fieldPath = "__name__" };
+        const query = .{
+            .select = .{ .fields = .{field} },
+            .from = .{.{ .collectionId = collection }},
+            .where = .{ .fieldFilter = .{ .field = .{ .fieldPath = "dispatch_pending" }, .op = "EQUAL", .value = fs.flag(true) } },
+            .orderBy = .{.{ .field = field, .direction = "ASCENDING" }},
+            .startAt = cursor,
+            .limit = limit,
+        };
+        const bytes = try self.db.runQuery(a, query);
+        const Row = struct { document: ?struct { name: []const u8 } = null, readTime: ?[]const u8 = null };
+        const rows = try std.json.parseFromSliceLeaky([]const Row, a, bytes, .{ .ignore_unknown_fields = true });
+        if (rows.len > limit + 1) return error.InvalidResponse;
+        const keys = try a.alloc(q.Hash, limit);
+        var used: usize = 0;
+        var last = after;
+        for (rows) |row| {
+            const doc = row.document orelse {
+                if (row.readTime == null) return error.InvalidResponse;
+                continue;
+            };
+            if (used == limit or doc.name.len < 64) return error.InvalidResponse;
+            const suffix = doc.name[doc.name.len - 64 ..];
+            _ = std.fmt.hexToBytes(&keys[used], suffix) catch return error.InvalidResponse;
+            const canonical = try self.db.name(a, collection, &std.fmt.bytesToHex(keys[used], .lower));
+            if (!std.mem.eql(u8, canonical, doc.name)) return error.InvalidResponse;
+            if (last) |prior| if (std.mem.order(u8, &prior, &keys[used]) != .lt) return error.InvalidResponse;
+            last = keys[used];
+            used += 1;
+        }
+        return keys[0..used];
+    }
+
+    /// Reconcile one durable intent. Never send a task inside a transaction.
+    pub fn dispatch(self: Jobs, a: Allocator, key: q.Hash, queue: @import("../worker/tasks.zig").Queue) !@import("../worker/tasks.zig").Queue.Submission {
+        const job = blk: {
+            var tx = try self.db.begin(a);
+            defer tx.abort();
+            _ = try approvedInput(tx, key);
+            break :blk try load(tx, key) orelse return error.NotFound;
+        };
+        return queue.submit(a, job);
+    }
+
+    /// Caller authenticates the queue identity before decoding a delivery.
+    pub fn claimDelivery(self: Jobs, a: Allocator, delivery: @import("../worker/tasks.zig").Delivery, worker: q.Id, seconds: u32) !jobs.Job {
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        _ = try approvedInput(tx, delivery.key);
+        var job = try load(tx, delivery.key) orelse return error.NotFound;
+        if (!job.dispatch_pending or delivery.next_fence == 0 or job.fence != delivery.next_fence - 1) return error.ObsoleteDelivery;
+        try job.apply(.{ .claim = .{ .worker = worker, .seconds = seconds } }, std.time.timestamp());
+        try save(&tx, delivery.key, job);
+        return job;
+    }
+
     /// Internal worker use only. Re-read approval and lease inside the same
     /// transaction. Retry a conflict by starting a new transaction.
     pub fn transition(self: Jobs, a: Allocator, key: q.Hash, cmd: jobs.Command) !jobs.Job {
@@ -185,16 +248,16 @@ pub const Jobs = struct {
                 var preflight = try self.db.begin(a);
                 defer preflight.abort();
                 _ = try definition(preflight, key);
-                var pending = (try load(preflight, key)) orelse return error.NotFound;
-                if (pending.input.stage == .extract and plan == null) return error.MissingPlan;
-                try pending.apply(cmd, std.time.timestamp());
+                var candidate = (try load(preflight, key)) orelse return error.NotFound;
+                if (candidate.input.stage == .extract and plan == null) return error.MissingPlan;
+                try candidate.apply(cmd, std.time.timestamp());
             }
             if (plan) |approved_plan| {
                 _ = try self.readCheckpoint(a, approved_plan, cmd.complete.receipt);
             } else {
                 const scratch = try a.alloc(u8, @intCast(@min(cmd.complete.receipt.bytes, 1 << 20)));
                 defer a.free(scratch);
-                try self.objects.verify(cmd.complete.receipt, scratch, 256 << 20);
+                try (self.objects orelse return error.MissingObjectStore).verify(cmd.complete.receipt, scratch, 256 << 20);
             }
         }
         var tx = try self.db.begin(a);

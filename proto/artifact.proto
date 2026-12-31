@@ -66,3 +66,10 @@ message SearchShard {
   uint32 expansion_search = 14;
   bytes input_digest = 15;
 }
+
+// Delivery carries no source content, credentials or user identifiers.
+// Workers check the expected next fence inside the claim transaction.
+message StageDelivery {
+  bytes stage_key = 1;
+  uint64 next_fence = 2;
+}

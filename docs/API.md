@@ -72,3 +72,21 @@ Before enabling a window, provision inference_budgets documents with integer lim
 Each inference_reservations ID joins the stage key and decimal fence with an underscore. Only a successful new reservation authorizes a call. If the commit outcome is uncertain, inspect that reservation and reconcile before retrying. A duplicate is never permission to dispatch. Unknown usage remains held. Settlement uses the original window and rates even after a worker lease expires.
 
 For a solution stage the trusted definition also stores solution_request as JSON matching src/solutions/request.zig. The worker recomputes the stage key before reservation. The scheduler must derive all references from authorized source content and include the generation policy digest. The private owner is the membership digest. Class access uses class_memberships keyed by lowercase class ID, underscore and membership digest. The billed member must still have access at reservation. Invalidate the definition on rights withdrawal. A stored candidate receipt alone grants no display rights or verification.
+
+## Cloud Tasks reconciliation
+
+Build with `zig build dispatch`. The resulting quill-dispatch binary is an internal Cloud Run job. Running it with real credentials can create billable tasks. It is separate from local development and requires an attached service account with Firestore read and Cloud Tasks enqueue permissions and permission to act as the task invoker. The worker must be private and enforce invoker authentication before processing the body. Never configure a public endpoint.
+
+| Setting | Purpose |
+|---|---|
+| GOOGLE_CLOUD_PROJECT | Firestore and Cloud Tasks project |
+| QUILL_TASK_LOCATION | Queue location |
+| QUILL_TASK_QUEUE | Queue ID |
+| QUILL_WORKER_ORIGIN | HTTPS worker origin without a trailing slash, also the OIDC audience |
+| QUILL_TASK_INVOKER | Dedicated service account email with worker invoke permission |
+| QUILL_DISPATCH_PAGES | Required limit of 1 to 32 pages per pass, 32 keys per page |
+| QUILL_DISPATCH_AFTER | Optional last processed stage key from a previous pass |
+
+Pass the returned after value to resume a scan. A null cursor completes a pass. Begin another pass from the start to pick up newly pending records. The process reports created, duplicate, skipped and failed counts. A failed pass needs another scan. A quota error stops the pass. No transaction stays open while a task is submitted.
+
+The request body at /internal/stages is a quill.v1.StageDelivery Protobuf. It identifies the stage and expected next fence. Names are stable for one attempt. A duplicate submission can mean a recently deleted task and does not prove the worker received it. Dispatch intent stays set until the worker claims the job. A stale delivery cannot claim a later attempt. Retry deadlines are UTC timestamps derived from persisted epoch seconds. The Cloud Tasks handler and automatic scan scheduling are still pending.

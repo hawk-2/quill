@@ -56,6 +56,10 @@ pub const Firestore = struct {
         return r.body;
     }
 
+    pub fn runQuery(self: Firestore, a: Allocator, query: anytype) ![]const u8 {
+        return self.rpc(a, "runQuery", .{ .structuredQuery = query });
+    }
+
     pub fn begin(self: Firestore, a: Allocator) !Transaction {
         const reply = try self.rpc(a, "beginTransaction", .{ .options = .{ .readWrite = struct {}{} } });
         const body = try std.json.parseFromSliceLeaky(struct { transaction: []const u8 }, a, reply, .{});
