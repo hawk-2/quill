@@ -1,3 +1,4 @@
+import { textRange } from "./offsets";
 import { LitElement, html, nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
 import katex from "katex";
@@ -49,6 +50,49 @@ class Session {
 
 /** No application identity or catalog dependency. Only open approved sources. */
 export class QuillReader extends LitElement {
+  static override properties = { highlights: { attribute: false } };
+  declare highlights?: readonly SelectionAnchor[];
+  private marked: Range[] = [];
+  private clearHighlights() {
+    const group = globalThis.CSS?.highlights?.get("quill-passage");
+    if (group) {
+      for (const range of this.marked) group.delete(range);
+      if (!group.size) CSS.highlights.delete("quill-passage");
+    }
+    this.marked = [];
+  }
+  protected override updated() {
+    this.clearHighlights();
+    if (
+      !this.isConnected ||
+      !this.highlights?.length ||
+      !globalThis.CSS?.highlights
+    )
+      return;
+    const spans = new Map(
+      Array.from(
+        this.querySelectorAll<HTMLElement>("span[data-node]"),
+        (span) => [span.dataset.node, span],
+      ),
+    );
+    const group = CSS.highlights.get("quill-passage") ?? new Highlight();
+    for (const anchor of this.highlights.slice(0, 128)) {
+      const span = spans.get(anchor.node);
+      if (!span) continue;
+      const text = Array.from(span.childNodes).find(
+        (child) => child.nodeType === Node.TEXT_NODE,
+      );
+      if (!text) continue;
+      const offsets = textRange(text.textContent!, anchor.start, anchor.end);
+      if (!offsets) continue;
+      const range = this.ownerDocument.createRange();
+      range.setStart(text, offsets[0]);
+      range.setEnd(text, offsets[1]);
+      group.add(range);
+      this.marked.push(range);
+    }
+    if (this.marked.length) CSS.highlights.set("quill-passage", group);
+  }
   protected override createRenderRoot() {
     return this;
   }
@@ -66,6 +110,7 @@ export class QuillReader extends LitElement {
     super.disconnectedCallback();
   }
   close() {
+    this.clearHighlights();
     this.abort?.abort();
     this.session?.close();
     this.session = undefined;

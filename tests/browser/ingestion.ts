@@ -60,6 +60,9 @@ await library(async (page, button) => {
   await button("Match 2").click();
   await page.locator("quill-reader").getByText("Quill").waitFor();
   assert(await canvas.isVisible());
+  const original = await canvas.boundingBox();
+  const passage = await page.locator(".passage").boundingBox();
+  assert(original && passage && original.x + original.width <= passage.x);
   const denied = await page.request.get(
     result.url().replace(/\/search$/, "/original"),
     { headers: { Range: "bytes=0-127" } },
@@ -73,6 +76,8 @@ await library(async (page, button) => {
     ),
   );
   const bounds = await canvas.boundingBox();
+  const stacked = await page.locator(".passage").boundingBox();
+  assert(bounds && stacked && bounds.y + bounds.height <= stacked.y);
   assert(
     bounds &&
       bounds.width > 0 &&

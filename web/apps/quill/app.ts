@@ -20,6 +20,8 @@ interface Book {
   original_available: boolean;
 }
 interface Note {
+  start: number | null;
+  end: number | null;
   id: string;
   node: string | null;
   mine: boolean;
@@ -401,44 +403,57 @@ class Library extends LitElement {
                     ${this.comparing ? "Hide original" : "Compare original"}
                   </button>`
                 : nothing}
-              ${this.comparing
-                ? html`<quill-original
-                    @pagechanging=${this.clearPair}
-                  ></quill-original>`
-                : nothing}
-              ${book.requires_original
-                ? html`<p>
-                    Use a printed page or problem number to compare a match with
-                    its original.
-                  </p>`
-                : nothing}
-              <form class="search" @submit=${this.search}>
-                <input
-                  name="query"
-                  aria-label="Assignment"
-                  required
-                  placeholder="Page 7 problem 1"
-                /><input
-                  name="namespace"
-                  aria-label="Namespace"
-                  value="body"
-                  required
-                /><button>Find</button>
-              </form>
-              ${book.requires_original
-                ? nothing
-                : html`<button @click=${() => this.read()}>
-                    From beginning
-                  </button>`}
-              ${this.results.map(
-                (node, i) =>
-                  html`<button @click=${() => this.run(() => this.match(node))}>
-                    Match ${i + 1}
-                  </button>`,
-              )}
-              ${!book.requires_original || this.paired
-                ? html`<quill-reader></quill-reader>`
-                : nothing}
+              <div class="study">
+                ${this.comparing
+                  ? html`<quill-original
+                      @pagechanging=${this.clearPair}
+                    ></quill-original>`
+                  : nothing}
+                <div class="passage">
+                  ${book.requires_original
+                    ? html`<p>
+                        Use a printed page or problem number to compare a match
+                        with its original.
+                      </p>`
+                    : nothing}
+                  <form class="search" @submit=${this.search}>
+                    <input
+                      name="query"
+                      aria-label="Assignment"
+                      required
+                      placeholder="Page 7 problem 1"
+                    /><input
+                      name="namespace"
+                      aria-label="Namespace"
+                      value="body"
+                      required
+                    /><button>Find</button>
+                  </form>
+                  ${book.requires_original
+                    ? nothing
+                    : html`<button @click=${() => this.read()}>
+                        From beginning
+                      </button>`}
+                  ${this.results.map(
+                    (node, i) =>
+                      html`<button
+                        @click=${() => this.run(() => this.match(node))}
+                      >
+                        Match ${i + 1}
+                      </button>`,
+                  )}
+                  ${!book.requires_original || this.paired
+                    ? html`<quill-reader
+                        .highlights=${this.notes?.items.flatMap(
+                          ({ node, start, end }) =>
+                            node && start !== null && end !== null
+                              ? [{ node, start, end }]
+                              : [],
+                        )}
+                      ></quill-reader>`
+                    : nothing}
+                </div>
+              </div>
             </div>
             ${book.requires_original ? nothing : this.notebook()}`}
     </main>`;

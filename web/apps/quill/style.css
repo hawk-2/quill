@@ -198,3 +198,26 @@ quill-original canvas {
 quill-original section {
   margin: 16px 0;
 }
+::highlight(quill-passage) {
+  background: #ffe39c;
+  color: #152e41;
+}
+@media (min-width: 1050px) {
+  .paper:has(quill-original) {
+    grid-column: 2 / -1;
+    padding: 28px;
+  }
+  .study:has(quill-original) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .study quill-original {
+    position: sticky;
+    top: 8px;
+  }
+  main:has(quill-original) aside {
+    grid-column: 2 / -1;
+  }
+}

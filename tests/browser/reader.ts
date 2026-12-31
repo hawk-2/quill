@@ -21,6 +21,15 @@ await library(async (page, button) => {
   await page.locator("textarea").fill("Study this passage");
   await button("Save").click();
   await page.getByText("Study this passage").waitFor();
+  await page.waitForFunction(
+    () => CSS.highlights.get("quill-passage")?.size === 1,
+  );
+  assert.equal(
+    await page.evaluate(() =>
+      String([...CSS.highlights.get("quill-passage")!][0]),
+    ),
+    "Show why",
+  );
   await page.setViewportSize({ width: 375, height: 800 });
   assert(
     await page.evaluate(
@@ -29,6 +38,7 @@ await library(async (page, button) => {
   );
   await button("Delete").click();
   await page.getByText("Study this passage").waitFor({ state: "detached" });
+  await page.waitForFunction(() => !CSS.highlights.has("quill-passage"));
   // A synthetic transport isolates display policy from PDF ingestion.
   const pdf = await Bun.file("tests/integration/quill.pdf").bytes();
   const originalTag = '"fixture"';

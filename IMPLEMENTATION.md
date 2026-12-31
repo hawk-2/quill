@@ -371,3 +371,9 @@ Both the local and GCP API binaries built. The native suite passed 78/78 includi
 Added a shared browser harness and an integration test using the repository-owned roman.pdf and IngestDraft contract. The direct local worker invocation is restricted to the synthetic test fixture. The test validates the draft with quilldoc, registers the original and draft in a temporary catalog, signs in, requests page iv in the front namespace and checks two source ordinals of zero. It verifies both the page boundary and paragraph with the original on screen. No browser responses are intercepted in this test.
 
 The live Chromium run passed, including a 375px layout check and HTTP 401 for an unauthenticated original range. Added it to the existing PDFium job, with hosted execution pending. This checks the local path for a single synthetic text page. Multi-page rendering, cloud publication and deployed authorization remain separate.
+
+### M7 and M8 — visible highlights and responsive comparison
+
+The reusable reader paints resolved anchors with the CSS Custom Highlight API. It converts canonical UTF-8 offsets to DOM UTF-16 indices and rejects byte offsets inside scalars, malformed selections and ranges over 4096 bytes. Highlighting preserves text nodes and the browser selection. Each reader removes its ranges when the view changes or closes. Only the current notes page is painted. Browsers without this API retain the notes list and passage navigation.
+
+Chromium verified the selected text and deletion against the local API. The live PDF test checked the physical placement of the original to the left of the passage on desktop and above it at 375px. Six integration tests passed with 84 assertions including multibyte boundaries. This does not cover highlighting inside rendered formulas.

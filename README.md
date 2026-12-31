@@ -125,7 +125,7 @@ bun run web
 
 Open http://127.0.0.1:5173 and enter the key from `.quill-local/.token`. Use the same PORT in both terminals if you changed the API port. WEB_PORT changes the browser port. Keep both ports private. Restarting the API rotates the key. The browser keeps it in memory until sign-out or reload. No GCP account or billable inference is needed for local reading.
 
-Choose Exercise, enter `page 7 problem 1` with the body namespace and select Find. Select text in a single passage and choose Add note. Save an empty note for a private highlight. Use View passage to return to that node. Notes remain on this machine. The reader withholds documents that require simultaneous original display.
+Choose Exercise, enter `page 7 problem 1` with the body namespace and select Find. Select text in a single passage and choose Add note. Save an empty note for a private highlight. Use View passage to return to that node. Notes remain on this machine. The reader highlights resolved selections on the current notes page in browsers with CSS Custom Highlight support. Unreviewed text requires a matching original page.
 
 Run `bun run test:browser` with Chromium at /usr/bin/chromium or set CHROMIUM to its executable. This runs an isolated local instance with temporary data. The Bun loopback proxy is for development only. GCP browser sign-in and hosting remain pending.
 
