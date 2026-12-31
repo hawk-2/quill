@@ -22,6 +22,19 @@ const Fixture = struct {
             try t.expect(std.mem.indexOf(u8, r.body.?, "student") == null);
             const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
             const writes = value.object.get("writes").?.array.items;
+            if (writes.len == 2) {
+                const record = writes[0].object;
+                try t.expectEqualStrings("v1", record.get("currentDocument").?.object.get("updateTime").?.string);
+                try t.expectEqual(4, record.get("updateMask").?.object.get("fieldPaths").?.array.items.len);
+                const fields = record.get("update").?.object.get("fields").?.object;
+                try t.expectEqualStrings("revoked", fields.get("state").?.object.get("stringValue").?.string);
+                for ([_][]const u8{ "administrator", "operator", "moderator" }) |role| try t.expect(!fields.get(role).?.object.get("booleanValue").?.bool);
+                try t.expect(!writes[1].object.get("currentDocument").?.object.get("exists").?.bool);
+                try t.expectEqualStrings("membership_ended", writes[1].object.get("update").?.object.get("fields").?.object.get("reason").?.object.get("stringValue").?.string);
+                self.revoked = true;
+                self.commits += 1;
+                return .{ .status = 200, .body = "{\"commitTime\":\"ok\"}" };
+            }
             try t.expectEqual(3, writes.len);
             for (writes) |item| try t.expect(!item.object.get("currentDocument").?.object.get("exists").?.bool);
             const link = writes[0].object.get("update").?.object;
@@ -77,10 +90,15 @@ test "administrative membership binds one internal identity, never restores revo
     const principal = try auth.authenticate(a, token, now);
     try t.expectEqualStrings(uid, principal.uid);
     try t.expect(!principal.membership.administrator);
-    mock.revoked = true;
+    const revocation = backend.accounts.Revocation{ .user_id = uid, .reason = .membership_ended };
+    mock.admin = false;
+    try t.expectError(error.Forbidden, api.revoke(api.context, a, "admin", revocation));
+    mock.admin = true;
+    try api.revoke(api.context, a, "admin", revocation);
+    try api.revoke(api.context, a, "admin", revocation);
     try t.expectError(error.Forbidden, auth.authenticate(a, token, now));
     try t.expectError(error.Conflict, api.approve(api.context, a, "admin", approval));
-    try t.expectEqual(1, mock.commits);
+    try t.expectEqual(2, mock.commits);
     mock.uid = "invalid";
     try t.expectError(error.InvalidMembership, auth.authenticate(a, token, now));
 }

@@ -27,19 +27,29 @@ pub const App = struct {
     accounts: ?@import("../auth/accounts.zig").Api = null,
 
     fn approveRequest(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
-        self.approve(req, res) catch |err| try failure(res, err);
+        self.membership(req, res, .approve) catch |err| try failure(res, err);
     }
-    fn approve(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+    fn revokeRequest(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        self.membership(req, res, .revoke) catch |err| try failure(res, err);
+    }
+    fn membership(self: *App, req: *httpz.Request, res: *httpz.Response, comptime action: enum { approve, revoke }) !void {
         res.header("Cache-Control", "private, no-store, no-transform");
         const principal = try self.authority.authenticate(req.arena, req.header("authorization"), std.time.timestamp());
         if (!principal.membership.administrator) return error.Forbidden;
         const api = self.accounts orelse return error.NotFound;
         const raw = req.body() orelse return error.BadRequest;
         if (raw.len > 1024) return error.BadRequest;
-        const input = std.json.parseFromSliceLeaky(@import("../auth/accounts.zig").Approval, req.arena, raw, .{}) catch |err| switch (err) {
+        const accounts_api = @import("../auth/accounts.zig");
+        const Input = if (action == .approve) accounts_api.Approval else accounts_api.Revocation;
+        const input = std.json.parseFromSliceLeaky(Input, req.arena, raw, .{}) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => return error.BadRequest,
         };
+        if (action == .revoke) {
+            try api.revoke(api.context, req.arena, principal.uid, input);
+            res.status = 204;
+            return;
+        }
         const id = try api.approve(api.context, req.arena, principal.uid, input);
         try res.json(.{ .user_id = id }, .{});
     }
@@ -88,6 +98,7 @@ pub const App = struct {
 
     pub fn routes(server: *httpz.Server(*App)) !void {
         var router = try server.router(.{});
+        router.post("/v1/memberships/revoke", revokeRequest, .{});
         router.post("/v1/memberships/approve", approveRequest, .{});
         router.get("/v1/jobs/:job", jobRequest, .{});
         router.put("/v1/jobs/:job", jobRequest, .{});

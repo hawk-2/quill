@@ -5,9 +5,11 @@ const q = @import("quilldoc");
 const Allocator = std.mem.Allocator;
 
 pub const Approval = struct { subject: []const u8, confirmed: bool };
+pub const Revocation = struct { user_id: []const u8, reason: enum { membership_ended, account_compromised, moderation, approval_error } };
 pub const Api = struct {
     context: *anyopaque,
     approve: *const fn (*anyopaque, Allocator, []const u8, Approval) anyerror![]const u8,
+    revoke: *const fn (*anyopaque, Allocator, []const u8, Revocation) anyerror!void,
 };
 
 pub fn id(now_ms: i64) !q.Id {

@@ -323,3 +323,5 @@ Bun lint, build, type checking, conformance and four integration tests passed wi
 Cloud requests now resolve the verified Identity Platform subject through a project-specific identity_links record before looking up membership. Added administrative confirmation and atomic, create-only enrollment with an ordinary membership and an audit event. Existing installations need the identity migration and first administrator provisioning described in docs/API.md. No production data was accessed. Local mode retains its isolated operator.
 
 The API and validation worker compiled. Local zig build test local passed 76/76. Synthetic account lookup and Firestore tests verified refusal of unlinked accounts, administrator checks, no role grants, no raw subject in writes, stable retry identity, denial after revocation and malformed link rejection.
+
+Added transactional membership revocation with a current administrator check, update-time precondition, bounded reason codes and a create-only audit event. Local zig build test api local passed 76/76 including lost administrator privileges, role clearing, repeated revocation and subsequent access denial.

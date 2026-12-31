@@ -46,7 +46,35 @@ pub const Access = struct {
     }
 
     pub fn accountsApi(self: *Access) accounts.Api {
-        return .{ .context = self, .approve = approve };
+        return .{ .context = self, .approve = approve, .revoke = revoke };
+    }
+
+    fn requireAdministrator(tx: fs.Transaction, actor: []const u8) !i64 {
+        const admin = (try tx.get(Member, "memberships", &memberKey(actor))) orelse return error.Forbidden;
+        const member = try admin.fields.decode();
+        const now = std.time.timestamp();
+        if (member.state != .approved or !member.administrator or (member.expires_at != null and member.expires_at.? <= now)) return error.Forbidden;
+        return now;
+    }
+
+    fn revoke(ctx: *anyopaque, a: Allocator, actor: []const u8, request: accounts.Revocation) !void {
+        const self: *Access = @ptrCast(@alignCast(ctx));
+        const link = Link{ .user_id = fs.text(request.user_id) };
+        const uid = link.internal() catch return error.BadRequest;
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const now = try requireAdministrator(tx, actor);
+        const key = memberKey(uid);
+        const target = (try tx.get(Member, "memberships", &key)) orelse return error.NotFound;
+        const member = try target.fields.decode();
+        if (member.state == .revoked) return;
+        const event = q.hash(try std.mem.concat(a, u8, &.{ "revoke-v1", &key, target.updateTime }));
+        const audit = .{ .name = try self.db.name(a, "membership_events", &std.fmt.bytesToHex(event, .lower)), .fields = .{ .action = fs.text("revoked"), .actor = fs.text(&memberKey(actor)), .target = fs.text(&key), .time = try fs.Integer.from(a, now), .reason = fs.text(@tagName(request.reason)) } };
+        const update = .{ .name = target.name, .fields = .{ .state = fs.text("revoked"), .administrator = fs.flag(false), .operator = fs.flag(false), .moderator = fs.flag(false) } };
+        try tx.commit(.{
+            .{ .update = update, .updateMask = .{ .fieldPaths = .{ "state", "administrator", "operator", "moderator" } }, .currentDocument = .{ .updateTime = target.updateTime } },
+            .{ .update = audit, .currentDocument = .{ .exists = false } },
+        });
     }
 
     fn approve(ctx: *anyopaque, a: Allocator, actor: []const u8, request: accounts.Approval) ![]const u8 {
@@ -55,10 +83,7 @@ pub const Access = struct {
         const key = try self.linkKey(a, request.subject);
         var tx = try self.db.begin(a);
         defer tx.abort();
-        const admin = (try tx.get(Member, "memberships", &memberKey(actor))) orelse return error.Forbidden;
-        const member = try admin.fields.decode();
-        const now = std.time.timestamp();
-        if (member.state != .approved or !member.administrator or (member.expires_at != null and member.expires_at.? <= now)) return error.Forbidden;
+        const now = try requireAdministrator(tx, actor);
         if (try tx.get(Link, "identity_links", key)) |existing| {
             const uid = try existing.fields.internal();
             const record = (try tx.get(Member, "memberships", &memberKey(uid))) orelse return error.Conflict;
