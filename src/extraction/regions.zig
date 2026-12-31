@@ -156,3 +156,14 @@ pub fn merge(a: Allocator, parts: []const Checkpoint, line_count: usize) ![]Entr
     }
     return entries;
 }
+
+/// The cache digest covers the precise preprocessing and inference inputs.
+/// Revision is kept outside that digest to permit explicit revision reuse.
+pub const Plan = struct {
+    cache: Cache,
+    region: Region,
+
+    pub fn input(self: Plan, document: [16]u8, revision: [16]u8) !@import("../worker/jobs.zig").Input {
+        return .{ .document = document, .revision = revision, .source = self.cache.source, .region = self.region.key, .configuration = try self.cache.key(self.region), .stage = .extract, .parser_versions = "region-v1", .schema_version = 1, .model_policy = self.cache.model };
+    }
+};

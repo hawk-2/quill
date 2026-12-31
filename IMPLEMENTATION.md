@@ -287,3 +287,9 @@ Added src/extraction/regions.zig with cache identity over source, target, contex
 Local zig build test api local passed 69/69 including cross-region shared instructions, changes in context, unowned spans, unexpected URL fields, conflicting siblings, nested subparts, gaps and continuation errors. The limits of 1 MiB per response, 1024 candidates per region and 65536 per merge are provisional. Scanned pages with ambiguous line ownership require review. Multimodal batch submission, persistent cache lookup and semantic conversion remain pending.
 
 Bun lint, build, type checking and conformance passed. All four Bun integration tests passed with 52 assertions.
+
+### M6 in progress — durable extraction reuse
+
+Jobs.checkpoint reads completed region_jobs receipts from the same document and an explicitly selected revision. The plan derives the stage key from the full extraction cache identity. The worker rechecks both approved definitions and the unchanged receipt after the object read. No global cache scan or new storage layer is needed. Jobs.finishExtraction enforces plan binding and shares the generation, digest, ownership and warning checks with reuse. Generic completion cannot bypass this validation. Warnings return ReviewRequired for the caller to route to human review.
+
+Local zig build test api local passed 70/70. Synthetic transport tests cover same-revision and earlier-revision hits, missing and pending work, a changed prompt, generation mismatch, bad digest, approval withdrawal during read, rejected warning output, generic completion denial and a successful fenced write followed by retrieval. Live GCS/Firestore reuse, dispatch and review queue integration remain untested.

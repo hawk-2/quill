@@ -26,6 +26,56 @@ pub const Jobs = struct {
         return d.fields;
     }
 
+    const extraction = @import("../extraction/regions.zig");
+    const Artifact = @import("../catalog/publication.zig").Artifact;
+    fn approvedInput(tx: fs.Transaction, key: q.Hash) !jobs.Input {
+        const d = try definition(tx, key);
+        const input = try std.json.parseFromSliceLeaky(jobs.Input, tx.arena, d.input.stringValue, .{});
+        if (!std.mem.eql(u8, &key, &try input.key())) return error.InvalidJob;
+        return input;
+    }
+
+    fn cachedReceipt(tx: fs.Transaction, destination: q.Hash, source: q.Hash) !?Artifact {
+        _ = try approvedInput(tx, destination);
+        const record = try load(tx, source) orelse return null;
+        if (record.state != .completed) return null;
+        if (!std.mem.eql(u8, &destination, &source)) _ = try approvedInput(tx, source);
+        const receipt = record.receipt orelse return error.InvalidArtifact;
+        try receipt.check();
+        return receipt;
+    }
+
+    pub const Hit = struct { checkpoint: extraction.Checkpoint, receipt: Artifact };
+
+    /// Internal worker read. Both revision-specific approvals must still be
+    /// active after storage I/O. No scans or cross-document lookup.
+    pub fn checkpoint(self: Jobs, a: Allocator, plan: extraction.Plan, document: q.Id, revision: q.Id, previous: q.Id) !?Hit {
+        const destination = try (try plan.input(document, revision)).key();
+        const source = try (try plan.input(document, previous)).key();
+        const receipt = blk: {
+            var tx = try self.db.begin(a);
+            defer tx.abort();
+            break :blk try cachedReceipt(tx, destination, source) orelse return null;
+        };
+        const parsed = try self.readCheckpoint(a, plan, receipt);
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const current = try cachedReceipt(tx, destination, source) orelse return error.SourceChanged;
+        if (current.generation != receipt.generation or current.bytes != receipt.bytes or !std.mem.eql(u8, &current.digest, &receipt.digest) or
+            !std.mem.eql(u8, current.bucket, receipt.bucket) or !std.mem.eql(u8, current.object, receipt.object)) return error.SourceChanged;
+        return .{ .checkpoint = parsed, .receipt = receipt };
+    }
+
+    fn readCheckpoint(self: Jobs, a: Allocator, plan: extraction.Plan, receipt: Artifact) !extraction.Checkpoint {
+        if (receipt.bytes > 1 << 20) return error.OutputLimit;
+        const bytes = try a.alloc(u8, @intCast(receipt.bytes));
+        try self.objects.range(receipt, 0, bytes);
+        if (!std.mem.eql(u8, &receipt.digest, &q.hash(bytes))) return error.Integrity;
+        const parsed = try extraction.Checkpoint.parse(a, plan.region, bytes);
+        for (parsed.output.nodes) |node| if (node.warnings.len != 0) return error.ReviewRequired;
+        return parsed;
+    }
+
     fn save(tx: *fs.Transaction, key: q.Hash, job: jobs.Job) !void {
         const a = tx.arena;
         const fields = .{
@@ -116,6 +166,17 @@ pub const Jobs = struct {
     /// Internal worker use only. Re-read approval and lease inside the same
     /// transaction. Retry a conflict by starting a new transaction.
     pub fn transition(self: Jobs, a: Allocator, key: q.Hash, cmd: jobs.Command) !jobs.Job {
+        return self.applyTransition(a, key, cmd, null);
+    }
+
+    pub fn finishExtraction(self: Jobs, a: Allocator, input: jobs.Input, lease: jobs.Lease, plan: extraction.Plan, receipt: Artifact) !jobs.Job {
+        const key = try input.key();
+        const expected = try (try plan.input(input.document, input.revision)).key();
+        if (!std.mem.eql(u8, &key, &expected)) return error.InvalidJob;
+        return self.applyTransition(a, key, .{ .complete = .{ .lease = lease, .receipt = receipt } }, plan);
+    }
+
+    fn applyTransition(self: Jobs, a: Allocator, key: q.Hash, cmd: jobs.Command, plan: ?extraction.Plan) !jobs.Job {
         if (cmd == .complete) {
             // Avoid holding a Firestore transaction open during object I/O.
             // A cancellation or lease change during verification wins below.
@@ -124,11 +185,16 @@ pub const Jobs = struct {
                 defer preflight.abort();
                 _ = try definition(preflight, key);
                 var pending = (try load(preflight, key)) orelse return error.NotFound;
+                if (pending.input.stage == .extract and plan == null) return error.MissingPlan;
                 try pending.apply(cmd, std.time.timestamp());
             }
-            const scratch = try a.alloc(u8, @intCast(@min(cmd.complete.receipt.bytes, 1 << 20)));
-            defer a.free(scratch);
-            try self.objects.verify(cmd.complete.receipt, scratch, 256 << 20);
+            if (plan) |approved_plan| {
+                _ = try self.readCheckpoint(a, approved_plan, cmd.complete.receipt);
+            } else {
+                const scratch = try a.alloc(u8, @intCast(@min(cmd.complete.receipt.bytes, 1 << 20)));
+                defer a.free(scratch);
+                try self.objects.verify(cmd.complete.receipt, scratch, 256 << 20);
+            }
         }
         var tx = try self.db.begin(a);
         defer tx.abort();

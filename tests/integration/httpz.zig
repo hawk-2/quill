@@ -64,6 +64,7 @@ test "concurrent loopback connections preserve request-local query data" {
 const backend = @import("backend");
 const Fixture = struct {
     withdraw_on_read: ?*bool = null,
+    region_data: ?[]const u8 = null,
     book: std.atomic.Value(bool) = .init(false),
     revoked: std.atomic.Value(bool) = .init(false),
     stale: std.atomic.Value(bool) = .init(false),
@@ -100,7 +101,7 @@ const Fixture = struct {
         const f = get(ctx);
         _ = f.reads.fetchAdd(1, .monotonic);
         if (f.withdraw_on_read) |flag| flag.* = true;
-        const data: []const u8 = if (artifact.bytes == 8) "abcdefgh" else @embedFile("book");
+        const data: []const u8 = f.region_data orelse if (artifact.bytes == 8) "abcdefgh" else @embedFile("book");
         @memcpy(dst, data[offset..][0..dst.len]);
         return .{ .generation = if (f.stale.load(.acquire)) 10 else artifact.generation, .offset = offset, .total = artifact.bytes, .count = dst.len };
     }
@@ -268,6 +269,7 @@ const FirestoreFixture = struct {
     aborted: usize = 0,
     commits: usize = 0,
     definition: ?backend.jobs.Input = null,
+    previous: ?backend.jobs.Input = null,
     job: ?[]const u8 = null,
 
     fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
@@ -312,6 +314,9 @@ const FirestoreFixture = struct {
             return reply(a, name, .{ .record = fs.text(record) });
         }
         if (std.mem.startsWith(u8, op, "/ingestion_runs/")) {
+            if (self.previous) |prior| {
+                if (std.mem.endsWith(u8, name, &std.fmt.bytesToHex(try prior.key(), .lower))) return reply(a, name, .{ .approved = fs.flag(true), .input = fs.text(try std.json.Stringify.valueAlloc(a, prior, .{})), .max_attempts = try fs.Integer.from(a, 2) });
+            }
             const input = try std.json.Stringify.valueAlloc(a, self.definition.?, .{});
             return reply(a, name, .{ .approved = fs.flag(!self.withdrawn), .input = fs.text(input), .max_attempts = try fs.Integer.from(a, 2) });
         }
@@ -559,4 +564,78 @@ test "region checkpoints keep overlap read-only and resolve source evidence" {
     right.output.continues_previous = false;
     try t.expectError(error.BoundaryConflict, e.merge(a, &.{ left, right }, 3));
     try t.expectError(error.Coverage, e.merge(a, &.{ left, left }, 3));
+}
+
+test "checkpoint reuse pins source, configuration, approval and actual bytes across revisions" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const data =
+        \\{"nodes":[{"kind":"paragraph","start":0,"end":1,"text":"Study"}],"continues_previous":false,"continues_next":false}
+    ;
+    var fixture = Fixture{ .region_data = data };
+    const doc = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    const candidate = (try Fixture.current(&fixture, a, "member", doc)).?;
+    var revision = doc;
+    revision[15] = 3;
+    var plan = backend.extraction.Plan{
+        .region = .{ .key = .{1} ** 32, .target = .{ .start = 0, .end = 1 }, .context = .{ .start = 0, .end = 1 }, .continuation = false },
+        .cache = .{ .source = .{3} ** 32, .context = .{4} ** 32, .parser = .{5} ** 32, .schema = .{6} ** 32, .prompt = .{7} ** 32, .configuration = .{8} ** 32, .model = "fixture" },
+    };
+    const prior = try plan.input(doc, candidate.revision);
+    var mock = FirestoreFixture{ .candidate = candidate, .definition = try plan.input(doc, revision), .previous = prior };
+    const store = backend.JobStore{ .objects = .{ .context = &fixture, .read = Fixture.read }, .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = FirestoreFixture.send } } };
+    try t.expect(try store.checkpoint(a, plan, doc, revision, candidate.revision) == null);
+    var record = backend.jobs.Job{ .input = prior, .max_attempts = 2 };
+    mock.job = try std.json.Stringify.valueAlloc(a, record, .{});
+    try t.expect(try store.checkpoint(a, plan, doc, revision, candidate.revision) == null);
+    try t.expectEqual(0, fixture.reads.load(.monotonic));
+    var receipt = candidate.artifact;
+    receipt.bytes = data.len;
+    std.crypto.hash.Blake3.hash(data, &receipt.digest, .{});
+    record.state = .completed;
+    record.receipt = receipt;
+    mock.job = try std.json.Stringify.valueAlloc(a, record, .{});
+    const hit = (try store.checkpoint(a, plan, doc, revision, candidate.revision)).?;
+    try t.expectEqualStrings("Study", hit.checkpoint.output.nodes[0].text);
+    try t.expect((try store.checkpoint(a, plan, doc, candidate.revision, candidate.revision)) != null);
+    plan.cache.prompt[0] += 1;
+    try t.expectError(error.InvalidJob, store.checkpoint(a, plan, doc, revision, candidate.revision));
+    plan.cache.prompt[0] -= 1;
+    fixture.stale.store(true, .release);
+    try t.expectError(error.SourceChanged, store.checkpoint(a, plan, doc, revision, candidate.revision));
+    fixture.stale.store(false, .release);
+    record.receipt.?.digest[0] ^= 1;
+    mock.job = try std.json.Stringify.valueAlloc(a, record, .{});
+    try t.expectError(error.Integrity, store.checkpoint(a, plan, doc, revision, candidate.revision));
+    record.receipt = receipt;
+    mock.job = try std.json.Stringify.valueAlloc(a, record, .{});
+    fixture.withdraw_on_read = &mock.withdrawn;
+    try t.expectError(error.Forbidden, store.checkpoint(a, plan, doc, revision, candidate.revision));
+    try t.expectEqual(0, mock.commits);
+    fixture.withdraw_on_read = null;
+    mock.withdrawn = false;
+    mock.previous = null;
+    mock.definition = prior;
+    record = .{ .input = prior, .max_attempts = 2 };
+    try record.apply(.{ .claim = .{ .worker = doc, .seconds = 90 } }, std.time.timestamp());
+    mock.job = try std.json.Stringify.valueAlloc(a, record, .{});
+    const lease = record.lease.?;
+    try t.expectError(error.MissingPlan, store.transition(a, try prior.key(), .{ .complete = .{ .lease = lease, .receipt = receipt } }));
+    const flagged =
+        \\{"nodes":[{"kind":"paragraph","start":0,"end":1,"text":"St?dy","warnings":["unreadable"]}],"continues_previous":false,"continues_next":false}
+    ;
+    fixture.region_data = flagged;
+    var flagged_receipt = receipt;
+    flagged_receipt.bytes = flagged.len;
+    std.crypto.hash.Blake3.hash(flagged, &flagged_receipt.digest, .{});
+    try t.expectError(error.ReviewRequired, store.finishExtraction(a, prior, lease, plan, flagged_receipt));
+    try t.expectEqual(0, mock.commits);
+    fixture.region_data = data;
+    const completed = try store.finishExtraction(a, prior, lease, plan, receipt);
+    try t.expectEqual(.completed, completed.state);
+    try t.expectEqual(1, mock.commits);
+    const reused = (try store.checkpoint(a, plan, doc, candidate.revision, candidate.revision)).?;
+    try t.expectEqualStrings("Study", reused.checkpoint.output.nodes[0].text);
 }
