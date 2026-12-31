@@ -178,6 +178,38 @@ pub const Query = struct {
         return result.items;
     }
 
+    /// Only a single physical page from the authorized PDF can be paired
+    /// with a whole node. Never infer this from a printed page label.
+    pub fn sourceOrdinal(self: *Query, id: q.Id, digest: q.Hash) !?u32 {
+        _ = try self.node(id);
+        var target = ix.Key{ .first = &id };
+        var ordinal: ?u32 = null;
+        var source_id: ?u32 = null;
+        while (try self.lookup(.provenance, target)) |value| : (target.number = std.math.add(u64, target.number, 1) catch return limit) {
+            var it = std.mem.window(u8, value[4..], 20, 20);
+            while (it.next()) |anchor| {
+                if (w.read(u32, anchor[16..]) != 2) return null;
+                const source = w.read(u32, anchor);
+                const page_number = w.read(u32, anchor[4..]);
+                if (page_number == 0xffffffff) return null;
+                if (source_id != null and (source_id != source or ordinal != page_number)) return null;
+                source_id = source;
+                ordinal = page_number;
+            }
+        }
+        if (source_id == null) return null;
+        if (self.manifest.sources.body.len > self.scan_budget) return limit;
+        self.scan_budget -= self.manifest.sources.body.len;
+        var sources = self.manifest.sources.children();
+        for (0..self.manifest.sources.n) |_| {
+            const source = try s.Source.parse(try sources.next());
+            if (source.id != source_id) continue;
+            if (!std.mem.eql(u8, source.media_type, "application/pdf") or !std.mem.eql(u8, &source.digest, &digest)) return null;
+            return ordinal;
+        }
+        return missing;
+    }
+
     pub fn problems(self: *Query, scope: q.Id, label: []const u8) ![]const s.Record {
         try ix.checkLabel(label);
         switch ((try self.node(scope)).kind) {

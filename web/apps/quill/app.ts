@@ -6,6 +6,10 @@ import type {
   SelectionAnchor,
 } from "@hawk2/quill-reader";
 
+interface Hit {
+  node: string;
+  source_ordinal: number | null;
+}
 interface Book {
   document: string;
   revision: string;
@@ -46,7 +50,8 @@ class Library extends LitElement {
   private comparing = false;
   private notes?: Page<Note>;
   private anchor?: SelectionAnchor;
-  private results: string[] = [];
+  private paired = false;
+  private results: Hit[] = [];
   private status = "";
   private active?: AbortController;
   private get reader() {
@@ -75,6 +80,7 @@ class Library extends LitElement {
     super.disconnectedCallback();
   }
   private resetBook() {
+    this.paired = false;
     this.comparing = false;
     this.querySelector<OriginalPages>("quill-original")?.close();
     this.reader?.close();
@@ -142,7 +148,7 @@ class Library extends LitElement {
         { name: "LibraryError" },
       );
     }
-    if (result?.requires_original === true) {
+    if (result?.requires_original === true && !this.book?.requires_original) {
       this.resetBook();
       throw Object.assign(Error("This revision requires its original page."), {
         name: "LibraryError",
@@ -170,13 +176,14 @@ class Library extends LitElement {
   }
   private read(node?: string) {
     const book = this.book;
-    if (!book || book.requires_original) return;
+    if (!book || (book.requires_original && (!this.paired || !node))) return;
     void this.reader?.open(
       {
         document: book.document,
         revision: book.revision,
         url: new URL(this.base + "/content", location.origin).href,
         worker: "/worker.js",
+        singleNode: book.requires_original,
         wasm: "/quilldoc.wasm",
         token: this.#key,
       },
@@ -221,18 +228,48 @@ class Library extends LitElement {
         (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
     );
   }
+  private clearPair() {
+    if (this.book?.requires_original) {
+      this.reader?.close();
+      this.paired = false;
+      this.requestUpdate();
+    }
+  }
+  private async match(hit: Hit) {
+    const book = this.book;
+    if (!book) return;
+    if (!book.requires_original) {
+      this.read(hit.node);
+      return;
+    }
+    this.clearPair();
+    const viewer = this.querySelector<OriginalPages>("quill-original");
+    if (
+      hit.source_ordinal == null ||
+      !(await viewer?.displayOrdinal(hit.source_ordinal))
+    ) {
+      this.status = "No verified source page available for this match.";
+      this.requestUpdate();
+      return;
+    }
+    if (book !== this.book) return;
+    this.paired = true;
+    this.requestUpdate();
+    await this.updateComplete;
+    if (book === this.book && this.paired) this.read(hit.node);
+  }
   private search(event: SubmitEvent) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget as HTMLFormElement);
     void this.run(async () => {
       this.results = [];
-      const result = await this.api<{ matches: { node: string }[] }>(
+      const result = await this.api<{ matches: Hit[] }>(
         this.base + "/search",
         "POST",
         Object.fromEntries(fields),
       );
-      this.results = result.matches.map((m) => m.node);
-      if (this.results.length) this.read(this.results[0]);
+      this.results = result.matches;
+      if (this.results.length) await this.match(this.results[0]!);
       else this.status = "No matching passage in this edition.";
     });
   }
@@ -365,34 +402,43 @@ class Library extends LitElement {
                   </button>`
                 : nothing}
               ${this.comparing
-                ? html`<quill-original></quill-original>`
+                ? html`<quill-original
+                    @pagechanging=${this.clearPair}
+                  ></quill-original>`
                 : nothing}
               ${book.requires_original
                 ? html`<p>
-                    Unreviewed text is hidden until its source pages can be
-                    matched.
+                    Use a printed page or problem number to compare a match with
+                    its original.
                   </p>`
-                : html` <form class="search" @submit=${this.search}>
-                      <input
-                        name="query"
-                        aria-label="Assignment"
-                        required
-                        placeholder="Page 7 problem 1"
-                      /><input
-                        name="namespace"
-                        aria-label="Namespace"
-                        value="body"
-                        required
-                      /><button>Find</button>
-                    </form>
-                    <button @click=${() => this.read()}>From beginning</button>
-                    ${this.results.map(
-                      (node, i) =>
-                        html`<button @click=${() => this.read(node)}>
-                          Match ${i + 1}
-                        </button>`,
-                    )}
-                    <quill-reader></quill-reader>`}
+                : nothing}
+              <form class="search" @submit=${this.search}>
+                <input
+                  name="query"
+                  aria-label="Assignment"
+                  required
+                  placeholder="Page 7 problem 1"
+                /><input
+                  name="namespace"
+                  aria-label="Namespace"
+                  value="body"
+                  required
+                /><button>Find</button>
+              </form>
+              ${book.requires_original
+                ? nothing
+                : html`<button @click=${() => this.read()}>
+                    From beginning
+                  </button>`}
+              ${this.results.map(
+                (node, i) =>
+                  html`<button @click=${() => this.run(() => this.match(node))}>
+                    Match ${i + 1}
+                  </button>`,
+              )}
+              ${!book.requires_original || this.paired
+                ? html`<quill-reader></quill-reader>`
+                : nothing}
             </div>
             ${book.requires_original ? nothing : this.notebook()}`}
     </main>`;

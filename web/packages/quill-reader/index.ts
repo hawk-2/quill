@@ -12,6 +12,7 @@ export interface SelectionAnchor {
 export interface ReaderSource {
   document: string;
   revision: string;
+  singleNode?: boolean;
   url: string;
   token?: string;
   worker: string;
@@ -98,7 +99,7 @@ export class QuillReader extends LitElement {
       if (this.session !== session) return;
       this.pending = [focus];
       this.busy = false;
-      await this.more();
+      await this.more(source.singleNode);
     } catch {
       if (this.session === session) this.fail();
     }
@@ -109,7 +110,7 @@ export class QuillReader extends LitElement {
       "Unable to verify this revision. Reopen the document to try again.";
     this.requestUpdate();
   }
-  private async more() {
+  private async more(singleNode = false) {
     const session = this.session;
     if (!session || this.busy) return;
     this.busy = true;
@@ -131,8 +132,9 @@ export class QuillReader extends LitElement {
         )
           throw Error("Tree limit");
         this.seen.add(node.id);
-        for (let i = node.children.length - 1; i >= 0; i--)
-          this.pending.push(node.children[i]!);
+        if (!singleNode)
+          for (let i = node.children.length - 1; i >= 0; i--)
+            this.pending.push(node.children[i]!);
         bytes +=
           this.encode.encode(node.text).length + (node.math?.length ?? 0);
         nodes.push(node);
@@ -225,7 +227,7 @@ export class QuillReader extends LitElement {
       ${this.busy
         ? html`<p role="status">Reading…</p>`
         : this.pending.length
-          ? html`<button @click=${this.more}>Continue reading</button>`
+          ? html`<button @click=${() => this.more()}>Continue reading</button>`
           : nothing}
     </article>`;
   }

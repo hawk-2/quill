@@ -345,6 +345,9 @@ test "structural page, scoped exercise and page provenance survive packing" {
     defer a.free(memory);
     var query = try q.query.Query.init(&reader, memory, scratch, .{});
     const spans = try query.page("body", "12");
+    try std.testing.expectEqual(@as(?u32, 3), try query.sourceOrdinal(problem, q.hash("source")));
+    try std.testing.expectEqual(@as(?u32, null), try query.sourceOrdinal(problem, q.hash("other")));
+    try std.testing.expectEqual(@as(?u32, null), try query.sourceOrdinal(metadata.root, q.hash("source")));
     try std.testing.expectEqual(2, spans.len);
     try std.testing.expectEqualStrings("Add", spans[1].text());
     const result = try query.problems(boundary, "7");

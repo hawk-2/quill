@@ -58,6 +58,7 @@ export class OriginalPages extends LitElement {
     super.disconnectedCallback();
   }
   close() {
+    this.dispatchEvent(new Event("pagechanging"));
     this.abort?.abort();
     this.drawing?.cancel();
     void this.task?.destroy().catch(() => {
@@ -118,6 +119,15 @@ export class OriginalPages extends LitElement {
       if (!signal.aborted) this.fail();
     }
   }
+  async displayOrdinal(ordinal: number) {
+    if (!Number.isSafeInteger(ordinal) || ordinal < 0 || !this.pdf || this.busy)
+      return false;
+    if (this.page !== ordinal + 1) await this.show(ordinal + 1);
+    await this.updateComplete;
+    return (
+      !!this.canvas?.isConnected && !this.busy && this.page === ordinal + 1
+    );
+  }
   private async show(number: number) {
     const pdf = this.pdf;
     if (
@@ -128,6 +138,7 @@ export class OriginalPages extends LitElement {
       number > pdf.numPages
     )
       return;
+    this.dispatchEvent(new Event("pagechanging"));
     this.busy = true;
     this.requestUpdate();
     try {

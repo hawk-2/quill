@@ -117,6 +117,29 @@ try {
           .data.some((x, i) => i % 4 === 0 && x < 100),
       ),
     );
+    // Link a single synthetic match to physical page zero. Descendants
+    // have no independent source mapping and must stay hidden.
+    await page.route("**/search", async (route) =>
+      route.fulfill({
+        json: {
+          requires_original: true,
+          matches: [
+            { node: "01900000000070008000000000000006", source_ordinal: 0 },
+            { node: "01900000000070008000000000000007", source_ordinal: null },
+          ],
+        },
+      }),
+    );
+    await page.locator("[name=query]").fill("page 7 problem 1");
+    await button("Find").click();
+    await page.locator("quill-reader").getByText("Show why").waitFor();
+    assert.equal(await page.locator("quill-reader [data-node]").count(), 1);
+    assert(await canvas.isVisible());
+    await button("Match 2").click();
+    await page
+      .getByText("No verified source page available for this match.")
+      .waitFor();
+    assert.equal(await page.locator("quill-reader").count(), 0);
     changed = true;
     requests = 0;
     await button("Synthetic PDF").click();
