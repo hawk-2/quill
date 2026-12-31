@@ -7,6 +7,10 @@ const Fixture = struct {
     const Update = struct { update: struct { name: []const u8, fields: Fields } };
     const Saved = struct { update: struct { name: []const u8, fields: struct { record: fs.Text } } };
     saved: ?Saved = null,
+    job: backend.jobs.Job = undefined,
+    approved_request: []const u8 = "",
+    approved: bool = true,
+    revoked: bool = false,
     accounts: [5]?Update = .{null} ** 5,
     count: usize = 3,
     restricted: ?usize = null,
@@ -34,6 +38,9 @@ const Fixture = struct {
         const suffix = "?transaction=test";
         try t.expect(std.mem.endsWith(u8, op, suffix));
         const name = r.path[4 .. r.path.len - suffix.len];
+        if (std.mem.startsWith(u8, op, "/ingestion_runs/")) return reply(a, name, .{ .approved = fs.flag(self.approved), .input = fs.text(try std.json.Stringify.valueAlloc(a, self.job.input, .{})), .max_attempts = try fs.Integer.from(a, 2), .billing_member = fs.text("1" ** 64), .inference = fs.text(self.approved_request) });
+        if (std.mem.startsWith(u8, op, "/memberships/")) return reply(a, name, .{ .state = fs.text(if (self.revoked) "revoked" else "approved") });
+        if (std.mem.startsWith(u8, op, "/region_jobs/")) return reply(a, name, .{ .record = fs.text(try std.json.Stringify.valueAlloc(a, self.job, .{})) });
         if (std.mem.startsWith(u8, op, "/inference_reservations/")) {
             const saved = self.saved orelse return .{ .status = 404, .body = "" };
             if (!std.mem.eql(u8, name, saved.update.name)) return .{ .status = 404, .body = "" };
@@ -65,20 +72,37 @@ test "reserve once per fence, hold unknown outcomes and charge actual usage once
         const model = backend.models.Model{ .id = if (helium) "helium-test" else "gemini-test-flash-001", .family = if (helium) .helium else .flash, .lifecycle = .active, .region = "test", .evaluated = .initOne(.math), .vision = false, .batch = false, .max_input = 100, .max_output = 20, .rates = .{ .input = 1, .output = 2 } };
         const ledger = backend.budgets.Ledger{ .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = Fixture.send } }, .window = 1, .registry = &.{model}, .escalation = .{ .enabled = true, .global_limit = 50, .job_limit = 50 } };
         const request = backend.models.Request{ .id = model.id, .region = model.region, .task = .math, .ceiling = .{ .input = 10, .output = 10 }, .exceptional_failure = helium };
-        const attempt = backend.budgets.Attempt{ .stage = .{1} ** 32, .fence = 1 };
+        var revision = doc;
+        revision[15] = 2;
+        mock.job = .{ .input = .{ .document = doc, .revision = revision, .stage = .extract, .source = .{1} ** 32, .region = .{2} ** 32, .configuration = .{3} ** 32, .parser_versions = "test", .schema_version = 1, .model_policy = "fixture" }, .max_attempts = 2 };
+        try mock.job.apply(.{ .claim = .{ .worker = doc, .seconds = 90 } }, std.time.timestamp());
+        mock.approved_request = try std.json.Stringify.valueAlloc(a, request, .{});
+        const attempt = backend.budgets.Attempt{ .stage = try mock.job.input.key(), .fence = 1 };
+        mock.approved = false;
+        try t.expectError(error.Forbidden, ledger.reserve(a, attempt, doc, request));
+        mock.approved = true;
+        mock.revoked = true;
+        try t.expectError(error.Forbidden, ledger.reserve(a, attempt, doc, request));
+        mock.revoked = false;
+        try t.expectError(error.StaleLease, ledger.reserve(a, attempt, revision, request));
+        var changed = request;
+        changed.ceiling.input = 9;
+        try t.expectError(error.Forbidden, ledger.reserve(a, attempt, doc, changed));
         for (0..mock.count) |i| {
             mock.restricted = i;
-            try t.expectError(error.BudgetExhausted, ledger.reserve(a, attempt, "operator", doc, request));
+            try t.expectError(error.BudgetExhausted, ledger.reserve(a, attempt, doc, request));
         }
         mock.restricted = null;
         mock.conflict = true;
-        try t.expectError(error.Conflict, ledger.reserve(a, attempt, "operator", doc, request));
+        try t.expectError(error.Conflict, ledger.reserve(a, attempt, doc, request));
         try t.expectEqual(0, mock.commits);
         mock.conflict = false;
-        try t.expectEqual(30, try ledger.reserve(a, attempt, "operator", doc, request));
-        try t.expectError(error.AlreadyReserved, ledger.reserve(a, attempt, "operator", doc, request));
+        try t.expectEqual(30, try ledger.reserve(a, attempt, doc, request));
+        try t.expectError(error.AlreadyReserved, ledger.reserve(a, attempt, doc, request));
         try ledger.reconcile(a, attempt, null);
-        try t.expectError(error.BudgetExhausted, ledger.reserve(a, .{ .stage = attempt.stage, .fence = 2 }, "operator", doc, request));
+        mock.job.fence = 2;
+        mock.job.lease.?.fence = 2;
+        try t.expectError(error.BudgetExhausted, ledger.reserve(a, .{ .stage = attempt.stage, .fence = 2 }, doc, request));
         for (mock.accounts[0..mock.count]) |account| try t.expectEqual(30, try account.?.update.fields.held.as(u64));
         for (0..2) |_| try ledger.reconcile(a, attempt, .{ .input = 10, .output = 2 });
         try t.expectError(error.UsageConflict, ledger.reconcile(a, attempt, .{ .input = 9, .output = 2 }));

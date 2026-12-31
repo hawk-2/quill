@@ -5,7 +5,7 @@ const catalog = @import("catalog.zig");
 const jobs = @import("../worker/jobs.zig");
 const Allocator = std.mem.Allocator;
 
-const Definition = struct { approved: fs.Flag, input: fs.Text, max_attempts: fs.Integer };
+const Definition = struct { approved: fs.Flag, input: fs.Text, max_attempts: fs.Integer, billing_member: ?fs.Text = null, inference: ?fs.Text = null };
 const Stored = struct { record: fs.Text };
 pub const Jobs = struct {
     db: fs.Firestore,
@@ -14,13 +14,13 @@ pub const Jobs = struct {
     pub fn api(self: *Jobs) jobs.Api {
         return .{ .context = self, .perform = perform };
     }
-    fn load(tx: fs.Transaction, key: q.Hash) !?jobs.Job {
+    pub fn load(tx: fs.Transaction, key: q.Hash) !?jobs.Job {
         const doc = (try tx.get(Stored, "region_jobs", &std.fmt.bytesToHex(key, .lower))) orelse return null;
         const job = try std.json.parseFromSliceLeaky(jobs.Job, tx.arena, doc.fields.record.stringValue, .{});
         if (!std.mem.eql(u8, &key, &try job.input.key())) return error.InvalidJob;
         return job;
     }
-    fn definition(tx: fs.Transaction, key: q.Hash) !Definition {
+    pub fn definition(tx: fs.Transaction, key: q.Hash) !Definition {
         const d = (try tx.get(Definition, "ingestion_runs", &std.fmt.bytesToHex(key, .lower))) orelse return error.NotFound;
         if (!d.fields.approved.booleanValue) return error.Forbidden;
         return d.fields;

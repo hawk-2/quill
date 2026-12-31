@@ -61,9 +61,9 @@ pub const Job = struct {
     max_attempts: u16,
     dispatch_pending: bool = true,
 
-    fn require(self: Job, lease: Lease, now: i64) !void {
+    pub fn requireWorker(self: Job, worker: q.Id, fence: u64, now: i64) !void {
         const current = self.lease orelse return error.StaleLease;
-        if (self.state != .running or current.fence != lease.fence or !std.mem.eql(u8, &current.worker, &lease.worker) or current.expires <= now) return error.StaleLease;
+        if (self.state != .running or current.fence != fence or !std.mem.eql(u8, &current.worker, &worker) or current.expires <= now) return error.StaleLease;
     }
     fn expiry(now: i64, seconds: u32) !i64 {
         if (seconds == 0 or seconds > 3600) return error.InvalidLease;
@@ -104,18 +104,18 @@ pub const Job = struct {
                 self.attempts += 1;
             },
             .renew => |request| {
-                try self.require(request.lease, now);
+                try self.requireWorker(request.lease.worker, request.lease.fence, now);
                 self.lease.?.expires = @max(self.lease.?.expires, try expiry(now, request.seconds));
             },
             .complete => |request| {
-                try self.require(request.lease, now);
+                try self.requireWorker(request.lease.worker, request.lease.fence, now);
                 try request.receipt.check();
                 self.receipt = request.receipt;
                 self.state = .completed;
                 self.lease = null;
             },
             .fail => |request| {
-                try self.require(request.lease, now);
+                try self.requireWorker(request.lease.worker, request.lease.fence, now);
                 const retry = self.attempts < self.max_attempts and (request.reason == .transient or request.reason == .model);
                 self.failure = request.reason;
                 self.lease = null;
