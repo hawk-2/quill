@@ -19,11 +19,7 @@ pub fn main() !void {
     var client = backend.google.Client{ .http = &http, .credentials = &credentials, .accessToken = backend.credentials.ServiceAccount.token };
     const transport = client.transport();
     var gcs = backend.Gcs{ .allocator = a, .transport = transport, .bucket = bucket };
-    var id: [16]u8 = undefined;
-    std.crypto.random.bytes(&id);
-    std.mem.writeInt(u48, id[0..6], @intCast(std.time.milliTimestamp()), .big);
-    id[6] = (id[6] & 15) | 0x70;
-    id[8] = (id[8] & 63) | 0x80;
+    const id = try backend.accounts.id(std.time.milliTimestamp());
     var worker = Worker{ .store = .{ .db = .{ .project = project, .transport = transport }, .objects = gcs.store() }, .worker = id };
     var server = try httpz.Server(*Worker).init(a, .{
         .address = .all(port),

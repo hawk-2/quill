@@ -4,7 +4,7 @@
 
 Build with `zig build api`. The service reads GOOGLE_CLOUD_PROJECT, QUILL_IDENTITY_API_KEY, QUILL_ARTIFACT_BUCKET and optional PORT (default 8080). It binds loopback locally and all interfaces inside Cloud Run. The attached service account supplies short-lived OAuth access tokens through the metadata service. The local integration suite uses injected adapters and does not require credentials.
 
-Every GCP route requires a bearer ID token from Identity Platform with Google sign-in. Account lookup validates the token. Claims must match the configured project, returned UID and account validity window. Firestore must independently report approved, unexpired membership. Membership records use the lowercase BLAKE3 hex digest of the UTF-8 UID as document ID. No email domain participates. Backend services alone may write membership and publication data.
+Every GCP route requires a bearer ID token from Identity Platform with Google sign-in. Account lookup validates the token. Claims must match the configured project, returned UID and account validity window. Firestore must independently report approved, unexpired membership. Membership records use the lowercase BLAKE3 hex digest of the internal UUIDv7 encoded as 32 lowercase hexadecimal characters as document ID. No email domain participates. Backend services alone may write membership and publication data.
 
 ## Local service
 
@@ -100,3 +100,9 @@ Build with `zig build validation-worker`. Run quill-validate only behind Cloud R
 A trusted validation definition includes validation_plan as a JSON string encoding src/worker/validation.zig Plan. The candidate and optional predecessor descriptors include immutable GCS generations, sizes and BLAKE3 digests. Pin Plan.digest in the stage input configuration, and the registered original source digest in source. The worker reads at most 256 MiB per file in 1 MiB ranges with a 128 MiB validation scratch budget. Provision memory for both files, scratch and request overhead. Use a Cloud Run timeout and task deadline compatible with the 900 second lease. These provisional bounds still need corpus measurements.
 
 The worker verifies the registered source and checks predecessor mappings before completing the validation job. Completion does not publish a generation or imply human verification. A malformed request or unsupported stage cannot claim a job. Repeated delivery of an already claimed fence returns HTTP 204.
+
+## Membership administration
+
+After confirming Hunter membership and the exact Identity Platform subject in the configured project, an approved administrator can POST `{"subject":"provider-uid","confirmed":true}` to /v1/memberships/approve. This records an administrator attestation. The service does not consult school accounts. The transaction creates the identity link, an ordinary approved membership with no privileges, and an audit event. Repeating the request returns the same user_id while the membership is approved. Revoked, suspended or expired accounts require separate review. Unlinked users cannot sign in to Quill.
+
+The identity_links key is lowercase hexadecimal BLAKE3 over the UTF-8 bytes of identity-platform, a zero byte, project ID, another zero byte and provider UID. The user_id string field contains the internal UUIDv7 in lowercase hex without separators. Only trusted provisioning may create the first administrator link and corresponding membership. Before enabling this build on existing data, migrate any provider-keyed memberships and dependent ownership, class and billing references to the internal identity. Check for duplicates and preserve original audit history. There is no legacy authentication fallback. No migration runs automatically.

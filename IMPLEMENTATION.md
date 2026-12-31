@@ -317,3 +317,9 @@ Added quill-validate and a bounded httpz endpoint for StageDelivery requests. On
 Local zig build test api local dispatch validation-worker proto passed 75/75. A real httpz loopback test exercised two identical Protobuf deliveries with synthetic Firestore and artifact adapters. It observed a single completion and rejected bad content type and malformed input. Direct validation rejected missing predecessor, changed source digest and wrong revision. The standalone binary returned MissingConfiguration without Cloud Run settings. No live invoker authentication, GCS reads or deployment were tested.
 
 Bun lint, build, type checking, conformance and four integration tests passed with 52 assertions.
+
+### M5 and M7 in progress — internal identities
+
+Cloud requests now resolve the verified Identity Platform subject through a project-specific identity_links record before looking up membership. Added administrative confirmation and atomic, create-only enrollment with an ordinary membership and an audit event. Existing installations need the identity migration and first administrator provisioning described in docs/API.md. No production data was accessed. Local mode retains its isolated operator.
+
+The API and validation worker compiled. Local zig build test local passed 76/76. Synthetic account lookup and Firestore tests verified refusal of unlinked accounts, administrator checks, no role grants, no raw subject in writes, stable retry identity, denial after revocation and malformed link rejection.

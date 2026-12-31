@@ -1,3 +1,4 @@
+const accounts = @import("../auth/accounts.zig");
 const std = @import("std");
 const q = @import("quilldoc");
 const fs = @import("firestore.zig");
@@ -26,12 +27,65 @@ pub const Access = struct {
     identity: IdentityPlatform,
     db: fs.Firestore,
 
+    const Link = struct {
+        user_id: fs.Text,
+        fn internal(self: Link) ![]const u8 {
+            const uid = self.user_id.stringValue;
+            var id: q.Id = undefined;
+            if (uid.len != 32) return error.InvalidMembership;
+            _ = std.fmt.hexToBytes(&id, uid) catch return error.InvalidMembership;
+            if (!q.validId(id) or !std.mem.eql(u8, uid, &std.fmt.bytesToHex(id, .lower))) return error.InvalidMembership;
+            return uid;
+        }
+    };
+
+    fn linkKey(self: Access, a: Allocator, subject: []const u8) ![]const u8 {
+        if (subject.len == 0 or subject.len > 128 or !std.unicode.utf8ValidateSlice(subject) or std.mem.indexOfScalar(u8, subject, 0) != null) return error.BadRequest;
+        const digest = q.hash(try std.mem.concat(a, u8, &.{ "identity-platform\x00", self.identity.project, "\x00", subject }));
+        return a.dupe(u8, &std.fmt.bytesToHex(digest, .lower));
+    }
+
+    pub fn accountsApi(self: *Access) accounts.Api {
+        return .{ .context = self, .approve = approve };
+    }
+
+    fn approve(ctx: *anyopaque, a: Allocator, actor: []const u8, request: accounts.Approval) ![]const u8 {
+        const self: *Access = @ptrCast(@alignCast(ctx));
+        if (!request.confirmed) return error.BadRequest;
+        const key = try self.linkKey(a, request.subject);
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const admin = (try tx.get(Member, "memberships", &memberKey(actor))) orelse return error.Forbidden;
+        const member = try admin.fields.decode();
+        const now = std.time.timestamp();
+        if (member.state != .approved or !member.administrator or (member.expires_at != null and member.expires_at.? <= now)) return error.Forbidden;
+        if (try tx.get(Link, "identity_links", key)) |existing| {
+            const uid = try existing.fields.internal();
+            const record = (try tx.get(Member, "memberships", &memberKey(uid))) orelse return error.Conflict;
+            const prior = try record.fields.decode();
+            if (prior.state != .approved or (prior.expires_at != null and prior.expires_at.? <= now)) return error.Conflict;
+            return uid;
+        }
+        const uid = try a.dupe(u8, &std.fmt.bytesToHex(try accounts.id(std.time.milliTimestamp()), .lower));
+        const member_key = memberKey(uid);
+        const create = .{ .exists = false };
+        const link = .{ .name = try self.db.name(a, "identity_links", key), .fields = Link{ .user_id = fs.text(uid) } };
+        const membership_record = .{ .name = try self.db.name(a, "memberships", &member_key), .fields = Member{ .state = fs.text("approved") } };
+        const audit = .{ .name = try self.db.name(a, "membership_events", &member_key), .fields = .{ .action = fs.text("approved"), .actor = fs.text(&memberKey(actor)), .time = try fs.Integer.from(a, now) } };
+        try tx.commit(.{ .{ .update = link, .currentDocument = create }, .{ .update = membership_record, .currentDocument = create }, .{ .update = audit, .currentDocument = create } });
+        return uid;
+    }
+
     pub fn authority(self: *Access) auth.Authority {
         return .{ .context = self, .verify = verify, .membership = membership };
     }
     fn verify(ctx: *anyopaque, a: Allocator, token: []const u8) !auth.Identity {
         const self: *Access = @ptrCast(@alignCast(ctx));
-        return self.identity.verify(a, token, std.time.timestamp());
+        var identity = try self.identity.verify(a, token, std.time.timestamp());
+        const key = try self.linkKey(a, identity.uid);
+        const link = (try self.db.get(a, Link, "identity_links", key, null)) orelse return error.Forbidden;
+        identity.uid = try link.fields.internal();
+        return identity;
     }
     fn membership(ctx: *anyopaque, a: Allocator, uid: []const u8) !?auth.Membership {
         const self: *Access = @ptrCast(@alignCast(ctx));

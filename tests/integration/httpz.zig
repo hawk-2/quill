@@ -480,6 +480,7 @@ test "checkpoint verification hashes every pinned range including a short tail" 
 
 test {
     _ = @import("budgets.zig");
+    _ = @import("accounts.zig");
 }
 
 test "solution request identity and Firestore coalescing respect scope, dependencies and withdrawals" {
