@@ -5,7 +5,7 @@ const catalog = @import("catalog.zig");
 const jobs = @import("../worker/jobs.zig");
 const Allocator = std.mem.Allocator;
 
-const Definition = struct { approved: fs.Flag, input: fs.Text, max_attempts: fs.Integer, billing_member: ?fs.Text = null, inference: ?fs.Text = null };
+const Definition = struct { approved: fs.Flag, input: fs.Text, max_attempts: fs.Integer, billing_member: ?fs.Text = null, inference: ?fs.Text = null, solution_request: ?fs.Text = null };
 const Stored = struct { record: fs.Text };
 pub const Jobs = struct {
     db: fs.Firestore,
@@ -56,12 +56,7 @@ pub const Jobs = struct {
         defer tx.abort();
         const member_key = catalog.memberKey(uid);
         try approved(tx, "memberships", &member_key);
-        switch (request.scope) {
-            .private => |owner| if (!std.mem.eql(u8, &owner, &q.hash(uid))) return error.Forbidden,
-            .class => |id| try approved(tx, "class_memberships", try std.fmt.allocPrint(a, "{s}_{s}", .{ std.fmt.bytesToHex(id, .lower), member_key })),
-            .hunter => {},
-        }
-        _ = try catalog.active(tx, input.document, input.revision);
+        try authorizeScope(tx, q.hash(uid), request);
         const d = try definition(tx, key);
         if (try load(tx, key)) |existing| {
             if (existing.state != .completed) return .{ .pending = existing.state };
@@ -71,6 +66,15 @@ pub const Jobs = struct {
         }
         _ = try enqueue(&tx, key, d);
         return .queued;
+    }
+
+    pub fn authorizeScope(tx: fs.Transaction, member: q.Hash, request: @import("../solutions/request.zig").Request) !void {
+        switch (request.scope) {
+            .private => |owner| if (!std.mem.eql(u8, &owner, &member)) return error.Forbidden,
+            .class => |id| try approved(tx, "class_memberships", try std.fmt.allocPrint(tx.arena, "{s}_{s}", .{ std.fmt.bytesToHex(id, .lower), std.fmt.bytesToHex(member, .lower) })),
+            .hunter => {},
+        }
+        _ = try catalog.active(tx, request.document, request.revision);
     }
 
     fn approved(tx: fs.Transaction, collection: []const u8, key: []const u8) !void {

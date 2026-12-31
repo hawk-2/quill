@@ -9,6 +9,8 @@ const Fixture = struct {
     saved: ?Saved = null,
     job: backend.jobs.Job = undefined,
     approved_request: []const u8 = "",
+    solution_request: []const u8 = "",
+    withdrawn: bool = false,
     approved: bool = true,
     revoked: bool = false,
     accounts: [5]?Update = .{null} ** 5,
@@ -39,7 +41,13 @@ const Fixture = struct {
         const suffix = "?transaction=test";
         try t.expect(std.mem.endsWith(u8, op, suffix));
         const name = r.path[4 .. r.path.len - suffix.len];
-        if (std.mem.startsWith(u8, op, "/ingestion_runs/")) return reply(a, name, .{ .approved = fs.flag(self.approved), .input = fs.text(try std.json.Stringify.valueAlloc(a, self.job.input, .{})), .max_attempts = try fs.Integer.from(a, 2), .billing_member = fs.text("1" ** 64), .inference = fs.text(self.approved_request) });
+        if (std.mem.startsWith(u8, op, "/documents/")) return reply(a, name, .{ .revision = fs.text(&std.fmt.bytesToHex(self.job.input.revision, .lower)), .search = fs.text("1" ** 64) });
+        if (std.mem.startsWith(u8, op, "/publication_generations/")) {
+            const artifact = backend.catalog.Artifact{ .bucket = "books", .object = "synthetic", .generation = 1, .bytes = 100, .digest = .{0x11} ** 32 };
+            const publication = backend.catalog.Publication{ .document = self.job.input.document, .revision = self.job.input.revision, .title = "Study", .edition = "I", .artifact = artifact, .search = artifact, .original = null, .hunter_distribution = true, .original_display = false, .state = .verified };
+            return reply(a, name, .{ .validated = fs.flag(true), .withdrawn = fs.flag(self.withdrawn), .publication = fs.text(try std.json.Stringify.valueAlloc(a, publication, .{})) });
+        }
+        if (std.mem.startsWith(u8, op, "/ingestion_runs/")) return reply(a, name, .{ .approved = fs.flag(self.approved), .input = fs.text(try std.json.Stringify.valueAlloc(a, self.job.input, .{})), .max_attempts = try fs.Integer.from(a, 2), .billing_member = fs.text("1" ** 64), .inference = fs.text(self.approved_request), .solution_request = fs.text(self.solution_request) });
         if (std.mem.startsWith(u8, op, "/memberships/")) return reply(a, name, .{ .state = fs.text(if (self.revoked) "revoked" else "approved") });
         if (std.mem.startsWith(u8, op, "/region_jobs/")) return reply(a, name, .{ .record = fs.text(try std.json.Stringify.valueAlloc(a, self.job, .{})) });
         if (std.mem.startsWith(u8, op, "/inference_reservations/")) {
@@ -151,13 +159,24 @@ test "Vertex solution requests require pinned input and a new reservation" {
     request.payload_hash = try backend.vertex.digest(a, problem, request);
     inline for (.{ .ok, .missing_usage, .truncated }) |mode| {
         var mock = Fixture{ .limit = 10000, .approved_request = try std.json.Stringify.valueAlloc(a, request, .{}) };
-        mock.job = .{ .input = .{ .document = doc, .revision = revision, .stage = .solution, .source = .{1} ** 32, .region = .{2} ** 32, .configuration = .{3} ** 32, .parser_versions = "test", .schema_version = 1, .model_policy = "fixture" }, .max_attempts = 2 };
+        var solution = backend.solutions.Request{ .document = doc, .revision = revision, .scope = .hunter, .problem = .{ .node = doc, .content = .{1} ** 32 }, .dependencies = &.{}, .policy = .{3} ** 32 };
+        mock.job = .{ .input = try solution.input(), .max_attempts = 2 };
+        mock.solution_request = try std.json.Stringify.valueAlloc(a, solution, .{});
         try mock.job.apply(.{ .claim = .{ .worker = doc, .seconds = 90 } }, std.time.timestamp());
         const attempt = backend.budgets.Attempt{ .stage = try mock.job.input.key(), .fence = 1 };
         var endpoint = Endpoint{ .db = &mock, .mode = mode };
         const client = backend.vertex.Vertex{ .project = "quill", .ledger = .{ .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = Fixture.send } }, .window = 1, .registry = &.{model} }, .transport = .{ .context = &endpoint, .send = Endpoint.send } };
         try t.expectError(error.SourceChanged, client.solve(a, attempt, doc, .{ .problem = "changed", .context = "" }, request));
         try t.expectEqual(0, mock.commits);
+        mock.withdrawn = true;
+        try t.expectError(error.NotFound, client.solve(a, attempt, doc, problem, request));
+        mock.withdrawn = false;
+        solution.scope = .{ .private = .{4} ** 32 };
+        mock.solution_request = try std.json.Stringify.valueAlloc(a, solution, .{});
+        try t.expectError(error.InvalidScope, client.solve(a, attempt, doc, problem, request));
+        solution.scope = .hunter;
+        mock.solution_request = try std.json.Stringify.valueAlloc(a, solution, .{});
+        try t.expectEqual(0, endpoint.calls);
         const result = client.solve(a, attempt, doc, problem, request);
         switch (endpoint.mode) {
             .ok => try t.expectEqualStrings("4", (try result).answer),

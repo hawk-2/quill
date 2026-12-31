@@ -80,6 +80,13 @@ pub const Ledger = struct {
         try job.requireWorker(worker, attempt.fence, now);
         const required_stage: @import("../worker/jobs.zig").Stage = if (request.task == .solution) .solution else .extract;
         if (job.input.stage != required_stage) return error.InvalidScope;
+        if (required_stage == .solution) {
+            const serialized = (definition.solution_request orelse return error.Forbidden).stringValue;
+            const solution = try std.json.parseFromSliceLeaky(@import("../solutions/request.zig").Request, a, serialized, .{});
+            const bound = try (try solution.input()).key();
+            if (!std.mem.eql(u8, &bound, &attempt.stage)) return error.InvalidScope;
+            try runs.authorizeScope(tx, user, solution);
+        }
         const record = Record{ .attempt = attempt, .window = self.window, .user = user, .document = job.input.document, .model = quote.model.id, .region = quote.model.region, .rates = quote.model.rates, .maximum = quote.maximum, .escalation = quote.model.family == .helium };
         try self.post(&tx, id, record);
         return quote.maximum;
