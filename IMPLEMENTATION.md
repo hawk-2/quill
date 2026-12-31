@@ -279,3 +279,11 @@ Added a canonical solution job identity over the pinned document revision, probl
 Local zig build test api local passed 68/68. Firestore fixtures covered two users sharing one queue entry, a verified object receipt, withdrawal, stale revision, membership and class revocation, private access and changed dependencies or policy. Live transaction races and the public solution workflow remain pending.
 
 Solution reservations now revalidate the registered request key, billed member's scope and active publication inside the budget transaction. Local zig build test api local passed 68/68 with new withdrawal and changed-scope assertions that observed zero synthetic endpoint calls.
+
+### M6 in progress — region evidence
+
+Added src/extraction/regions.zig with cache identity over source, target, context, parser, prompt, schema, model and generation configuration. Model output uses bounded ordered source-line ranges, local parents and context references. Context cannot claim output. The merge requires contiguous coverage, explicit continuation agreement and unambiguous target anchors. Overlapping siblings and contradictory continuations fail for review. Nested subparts can share their parent's span. Candidate text remains unverified and has no authority to assign persistent IDs.
+
+Local zig build test api local passed 69/69 including cross-region shared instructions, changes in context, unowned spans, unexpected URL fields, conflicting siblings, nested subparts, gaps and continuation errors. The limits of 1 MiB per response, 1024 candidates per region and 65536 per merge are provisional. Scanned pages with ambiguous line ownership require review. Multimodal batch submission, persistent cache lookup and semantic conversion remain pending.
+
+Bun lint, build, type checking and conformance passed. All four Bun integration tests passed with 52 assertions.

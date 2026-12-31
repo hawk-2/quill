@@ -519,3 +519,44 @@ test "solution request identity and Firestore coalescing respect scope, dependen
     mock.in_class = false;
     try t.expectError(error.Forbidden, store.solution(a, "member", request));
 }
+
+test "region checkpoints keep overlap read-only and resolve source evidence" {
+    const t = std.testing;
+    const e = backend.extraction;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = e.Region{ .key = .{1} ** 32, .target = .{ .start = 0, .end = 2 }, .context = .{ .start = 0, .end = 3 }, .continuation = false };
+    const second = e.Region{ .key = .{2} ** 32, .target = .{ .start = 2, .end = 3 }, .context = .{ .start = 0, .end = 3 }, .continuation = true };
+    var cache = e.Cache{ .source = .{3} ** 32, .context = .{4} ** 32, .parser = .{5} ** 32, .schema = .{6} ** 32, .prompt = .{7} ** 32, .configuration = .{8} ** 32, .model = "fixture" };
+    const id = try cache.key(first);
+    cache.context[0] += 1;
+    try t.expect(!std.meta.eql(id, try cache.key(first)));
+    const left = try e.Checkpoint.parse(a, first,
+        \\{"nodes":[{"kind":"shared_instructions","start":0,"end":1,"text":"Evaluate"},{"kind":"problem","label":"1","start":1,"end":2,"text":"2 +"}],"continues_previous":false,"continues_next":true}
+    );
+    var right = try e.Checkpoint.parse(a, second,
+        \\{"nodes":[{"kind":"problem","label":"1","start":2,"end":3,"text":"2","references":[0]}],"continues_previous":true,"continues_next":false}
+    );
+    const merged = try e.merge(a, &.{ left, right }, 3);
+    try t.expectEqual(3, merged.len);
+    try t.expectEqual(1, merged[2].previous.?);
+    try t.expectEqual(0, merged[2].references[0]);
+    try t.expectError(error.NotOwned, e.Checkpoint.parse(a, second,
+        \\{"nodes":[{"kind":"problem","start":1,"end":3,"text":"2 + 2"}],"continues_previous":true,"continues_next":false}
+    ));
+    try t.expectError(error.UnknownField, e.Checkpoint.parse(a, second,
+        \\{"nodes":[{"kind":"problem","start":2,"end":3,"text":"2","url":"external"}],"continues_previous":true,"continues_next":false}
+    ));
+    try t.expectError(error.TranscriptionConflict, e.Checkpoint.parse(a, second,
+        \\{"nodes":[{"kind":"problem","start":2,"end":3,"text":"2"},{"kind":"problem","start":2,"end":3,"text":"3"}],"continues_previous":true,"continues_next":false}
+    ));
+    const nested = try e.Checkpoint.parse(a, first,
+        \\{"nodes":[{"kind":"problem","start":0,"end":2,"text":"2 +"},{"kind":"subproblem","start":1,"end":2,"text":"Part A","parent":0}],"continues_previous":false,"continues_next":true}
+    );
+    const continued = try e.merge(a, &.{ nested, right }, 3);
+    try t.expectEqual(0, continued[2].previous.?);
+    right.output.continues_previous = false;
+    try t.expectError(error.BoundaryConflict, e.merge(a, &.{ left, right }, 3));
+    try t.expectError(error.Coverage, e.merge(a, &.{ left, left }, 3));
+}
