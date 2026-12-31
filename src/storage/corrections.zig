@@ -96,6 +96,20 @@ pub const Corrections = struct {
         try tx.commit(.{.{ .update = .{ .name = try self.db.name(a, approvals, key), .fields = fields }, .currentDocument = .{ .exists = false } }});
     }
 
+    /// The caller owns the request arena and discards it after packing.
+    pub fn batch(self: Corrections, a: Allocator, document: q.Id, revision: q.Id) !?Batch {
+        const current = try snapshot(self.db, a, null, document, revision) orelse return null;
+        const decisions = try a.alloc(c.Approval, current.entries.len);
+        const ends = try a.alloc(u32, 4096);
+        for (current.entries, decisions) |entry, *approval| {
+            const stored = try self.db.get(a, Fields, proposals, &hex(entry.proposal, .lower), null) orelse return error.InvalidResponse;
+            const p = try decode(a, stored.fields, entry.proposal);
+            _ = try p.check(ends);
+            if (!equal(u8, &p.document, &document) or !equal(u8, &p.revision, &revision) or !equal(u8, &p.node, &entry.node) or equal(u8, &p.author, &entry.reviewer) or entry.reviewed_ms < p.submitted_ms) return error.InvalidResponse;
+            approval.* = .{ .proposal = p, .reviewer = entry.reviewer, .reviewed_ms = entry.reviewed_ms };
+        }
+        return .{ .decisions = decisions, .digest = current.digest };
+    }
     /// Rebuild workers use immutable decisions for the explicitly pinned base.
     pub fn approved(self: Corrections, a: Allocator, document: q.Id, revision: q.Id, node: q.Id) !?c.Approval {
         const key = try decisionKey(a, document, revision, node);
@@ -107,3 +121,69 @@ pub const Corrections = struct {
         return .{ .proposal = p, .reviewer = try parseHex(32, decision.fields.reviewer.stringValue), .reviewed_ms = try decision.fields.reviewed_ms.as(i64) };
     }
 };
+
+const max_decisions = 256;
+const Entry = struct { node: q.Id, proposal: q.Id, reviewer: q.Hash, reviewed_ms: i64 };
+const Snapshot = struct { entries: []const Entry, digest: q.Hash };
+
+/// Fetch a complete immutable decision set in document-name order or fail.
+/// Activation repeats this query in the publication transaction.
+fn snapshot(db: fs.Firestore, a: Allocator, tx: ?fs.Transaction, document: q.Id, revision: q.Id) !?Snapshot {
+    if (!q.validId(document) or !q.validId(revision)) return error.InvalidRequest;
+    const lower = try db.name(a, approvals, try decisionKey(a, document, revision, .{0} ** 16));
+    const upper = try db.name(a, approvals, try decisionKey(a, document, revision, .{255} ** 16));
+    const query = .{
+        .from = .{.{ .collectionId = approvals }},
+        .orderBy = .{.{ .field = .{ .fieldPath = "__name__" }, .direction = "ASCENDING" }},
+        .startAt = .{ .before = true, .values = .{.{ .referenceValue = lower }} },
+        .endAt = .{ .before = false, .values = .{.{ .referenceValue = upper }} },
+        .limit = max_decisions + 1,
+    };
+    const raw = if (tx) |transaction| try transaction.runQuery(query) else try db.runQuery(a, query);
+    const Row = struct { document: ?fs.Document(Decision) = null, readTime: ?[]const u8 = null };
+    const rows = try std.json.parseFromSliceLeaky([]const Row, a, raw, .{ .ignore_unknown_fields = true });
+    if (rows.len > max_decisions + 2) return error.ResourceLimit;
+    const entries = try a.alloc(Entry, @min(rows.len, max_decisions));
+    var count: usize = 0;
+    var hash = std.crypto.hash.Blake3.init(.{});
+    hash.update("quill/correction-batch/v1");
+    hash.update(&document);
+    hash.update(&revision);
+    const prefix = lower[0 .. lower.len - 32];
+    for (rows) |row| {
+        const doc = row.document orelse {
+            if (row.readTime == null) return error.InvalidResponse;
+            continue;
+        };
+        if (count == max_decisions) return error.ResourceLimit;
+        if (!std.mem.startsWith(u8, doc.name, prefix) or doc.updateTime.len == 0) return error.InvalidResponse;
+        const node = try parseHex(16, doc.name[prefix.len..]);
+        const proposal = try parseHex(16, doc.fields.proposal.stringValue);
+        const reviewer = try parseHex(32, doc.fields.reviewer.stringValue);
+        const when = try doc.fields.reviewed_ms.as(i64);
+        if (!q.validId(node) or !q.validId(proposal) or when <= 0 or std.mem.allEqual(u8, &reviewer, 0)) return error.InvalidResponse;
+        if (count > 0 and std.mem.order(u8, &entries[count - 1].node, &node) != .lt) return error.InvalidResponse;
+        entries[count] = .{ .node = node, .proposal = proposal, .reviewer = reviewer, .reviewed_ms = when };
+        count += 1;
+        hash.update(&node);
+        hash.update(&proposal);
+        hash.update(&reviewer);
+        var timestamp: [8]u8 = undefined;
+        std.mem.writeInt(i64, &timestamp, when, .little);
+        hash.update(&timestamp);
+    }
+    if (count == 0) return null;
+    var digest: q.Hash = undefined;
+    hash.final(&digest);
+    return .{ .entries = entries[0..count], .digest = digest };
+}
+
+pub fn checkPublication(tx: fs.Transaction, document: q.Id, revision: q.Id, staged: ?fs.Text) !void {
+    const current = try snapshot(tx.db, tx.arena, tx, document, revision);
+    if (current) |batch| {
+        const expected = staged orelse return error.ReconciliationRequired;
+        if (!equal(u8, expected.stringValue, &hex(batch.digest, .lower))) return error.ReconciliationRequired;
+    } else if (staged != null) return error.ReconciliationRequired;
+}
+
+pub const Batch = struct { decisions: []const c.Approval, digest: q.Hash };

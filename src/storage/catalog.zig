@@ -125,6 +125,7 @@ const Generation = struct {
     validated: fs.Flag,
     withdrawn: fs.Flag,
     publication: fs.Text,
+    correction_batch: ?fs.Text = null,
     fn decode(self: Generation, a: Allocator, document: q.Id, target: Pointer) !catalog.Publication {
         if (!self.validated.booleanValue or self.withdrawn.booleanValue) return error.NotFound;
         const pubrec = try std.json.parseFromSliceLeaky(catalog.Publication, a, self.publication.stringValue, .{});
@@ -218,6 +219,8 @@ pub const Publications = struct {
         if (prior) |p| {
             if (matches(p.fields, .{ .revision = candidate.revision, .search = candidate.search.digest })) return;
             if (!matches(p.fields, expected orelse return error.Conflict)) return error.Conflict;
+            const base = expected.?.revision;
+            if (!std.mem.eql(u8, &base, &candidate.revision)) try @import("corrections.zig").checkPublication(tx, candidate.document, base, generation.fields.correction_batch);
         } else if (expected != null) return error.Conflict;
         const audit_key = q.hash(try std.mem.concat(a, u8, &.{ key, if (prior) |p| p.updateTime else "initial" }));
         const actor = memberKey(uid);

@@ -391,3 +391,9 @@ Outstanding work includes the reviewer queue, role management, structural edits,
 Added backend.rebuild.corrected for trusted approval batches over authorized ingestion inputs. It preserves persistent IDs, orders decisions by node preorder, emits explicit identity replacement mappings for changed content, rebuilds all eight native indexes and validates both containers before returning the draft. Approval-only changes must preserve source metadata, rights, assets, reading order, structure, page and passage spans and provenance. Partial page spans on changed nodes require explicit reconciliation. This path accepts no split or merge changes.
 
 Local zig build test api local wasm passed all 33 steps and 80 tests. A two-edit case verifies identical output for either approval order, prior file immutability, changed problem label lookup, passage text, predecessor mappings, preservation of physical-page anchors and rejection of duplicate approvals, unapproved content, rights changes and anchor drift. The caller still needs a consistent decision snapshot, regenerated lexical and vector indexes and transactional publication. No draft was published.
+
+### M5 and M7 — consistent review batches
+
+Added a bounded, revision-scoped Firestore query to load immutable approvals in node order. Its digest identifies the complete batch. Activation of a new revision recomputes the digest inside the publication transaction and requires it to match the trusted staged generation. Index-only refreshes leave pending corrections in place. More than 256 approvals for one base require a larger batch implementation and fail closed.
+
+Local zig build test passed 80/80 with a transport fixture checking ordered range bounds, wrong-revision rejection and both mismatched and matching staged digests. No Firestore production credentials were used. Hosted CI and end-to-end cloud publication remain separate checks.

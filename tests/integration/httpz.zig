@@ -1082,11 +1082,29 @@ test "approved corrections survive retries and require reconciliation after dive
         subject_id: q.Id,
         proposal: ?[]const u8 = null,
         decision: ?[]const u8 = null,
+        staged: ?backend.catalog.Publication = null,
+        digest: q.Hash = .{0} ** 32,
         revoked: bool = false,
         fn send(ctx: *anyopaque, alloc: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
             const self: *@This() = @ptrCast(@alignCast(ctx));
             const fs = backend.firestore;
             const name = r.path[4 .. std.mem.indexOfScalar(u8, r.path, '?') orelse r.path.len];
+            if (std.mem.endsWith(u8, r.path, ":runQuery")) {
+                const payload = try std.json.parseFromSliceLeaky(std.json.Value, alloc, r.body.?, .{});
+                const request = payload.object.get("structuredQuery").?.object;
+                try t.expectEqualStrings("correction_approvals", request.get("from").?.array.items[0].object.get("collectionId").?.string);
+                try t.expectEqual(257, request.get("limit").?.integer);
+                try t.expect(request.get("startAt").?.object.get("before").?.bool);
+                try t.expect(!request.get("endAt").?.object.get("before").?.bool);
+                if (self.staged != null) try t.expectEqualStrings("a+/=", payload.object.get("transaction").?.string);
+                const decision = self.decision orelse return .{ .status = 200, .body = "[]" };
+                const item = try std.json.parseFromSliceLeaky(std.json.Value, alloc, decision, .{});
+                return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(alloc, .{.{ .document = item }}, .{}) };
+            }
+            if (self.staged) |target| {
+                if (std.mem.indexOf(u8, name, "/publication_generations/") != null) return FirestoreFixture.reply(alloc, name, .{ .validated = fs.flag(true), .withdrawn = fs.flag(false), .publication = fs.text(try std.json.Stringify.valueAlloc(alloc, target, .{})), .correction_batch = fs.text(&std.fmt.bytesToHex(self.digest, .lower)) });
+                if (std.mem.endsWith(u8, r.path, ":commit")) return FirestoreFixture.send(&self.base, alloc, r);
+            }
             if (std.mem.indexOf(u8, name, "/document_subjects/") != null) return FirestoreFixture.reply(alloc, name, .{ .subject = fs.text(&std.fmt.bytesToHex(self.subject_id, .lower)) });
             if (std.mem.indexOf(u8, name, "/reviewer_appointments/") != null) return FirestoreFixture.reply(alloc, name, .{ .expires_ms = try fs.Integer.from(alloc, 4102444800000), .revoked = fs.flag(self.revoked) });
             if (std.mem.endsWith(u8, r.path, ":commit")) {
@@ -1135,6 +1153,25 @@ test "approved corrections survive retries and require reconciliation after dive
     try t.expectEqual(2, mock.base.commits);
     const saved = (try store.approved(a, p.document, p.revision, id)).?;
     try t.expectEqualStrings("Prove", (try saved.apply(p.document, base, &ends)).text);
+    const batch = (try store.batch(a, p.document, p.revision)).?;
+    try t.expectEqual(1, batch.decisions.len);
+    try t.expectEqualSlices(u8, p.replacement, batch.decisions[0].proposal.replacement);
+    try t.expectError(error.InvalidResponse, store.batch(a, p.document, subject));
+    var staged = publication;
+    staged.revision = subject;
+    staged.state = .corrected;
+    staged.artifact.digest = q.hash("corrected artifact");
+    staged.search.digest = q.hash("corrected search");
+    mock.staged = staged;
+    var publications = backend.cloud_catalog.Publications{ .allocator = t.allocator, .db = store.db };
+    const api = publications.catalogApi();
+    const expected = backend.catalog.Expectation{ .revision = p.revision, .search = publication.search.digest };
+    try t.expectError(error.ReconciliationRequired, api.commit(api.context, "operator", expected, staged));
+    try t.expectEqual(2, mock.base.commits);
+    mock.digest = batch.digest;
+    try api.commit(api.context, "operator", expected, staged);
+    try t.expectEqual(3, mock.base.commits);
+    mock.staged = null;
     // Exercise transport decoding and authentication against the same durable
     // proposal. A retry receives a fresh server time but must not alter it.
     var app = backend.App{
