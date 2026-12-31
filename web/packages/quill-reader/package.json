@@ -1,5 +1,11 @@
 {
   "name": "@hawk2/quill-reader",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": {
+    "@hawk2/quilldoc": "workspace:*",
+    "katex": "0.19.6",
+    "lit": "3.3.3"
+  }
 }

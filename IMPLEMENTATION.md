@@ -343,3 +343,13 @@ Local zig build api local test passed 78/78. Firestore fixtures covered private 
 Added manifest root and node lookup to the worker. The Zig WASM projection validates node fences, index pages, record offsets and semantic fields before returning plain text, label, kind, mathematical source, alternative text and child IDs. The native and WASM readers share the record boundary check. The TypeScript reader keeps up to 32 decoded chunks totaling 8 MiB per document. It follows only requested nodes.
 
 Local zig build test wasm passed 78/78. Type checking passed and three decoder tests passed with 39 assertions including a real Web Worker reading the root, indexed problem lookup, child traversal, cache hits and missing IDs. The returned representation is a subset of QuillDoc and does not yet include inline styling, image bytes or all table attributes.
+
+### M8 — local browser library
+
+Built the Lit 3.3.3 application and reusable reader with KaTeX 0.19.6 and real Hawk² Alula 1.0.0-rc.1. Bun locks the upstream Alula monorepo archive at ea7f236a881e6dda6b174249fb8a07632ef3d4f3 because the registry package was unavailable. The build runs its TypeScript configuration before bundling and includes the MIT Alula and KaTeX notices and BSD Lit notices in zig-out/web/licenses.txt. Playwright Core 1.66.1 (Apache-2.0) is test tooling only.
+
+The development proxy binds IPv4 loopback, checks Host and Origin and forwards only selected headers. It buffers at most 16 KiB of request data to give httpz a known body length. Binary range responses stream. Each reader checks both UUIDs against the catalog before decoding. Semantic material requiring simultaneous source display stays hidden. Sign-out terminates the worker and clears the in-memory credential.
+
+Chromium exercised the real local API, synthetic catalog, worker range reads, structural lookup, private note creation and deletion, 375px layout width and sign-out. Fixed two integration failures involving relative worker URLs and streamed POST bodies. Google sign-in, original comparison, full semantic rendering, reviewer tools and cloud browser validation remain open.
+
+Local verification passed frozen installation, Bun audit (16 packages), lint, build, conformance regeneration checks, five integration tests with 72 assertions and the standalone Chromium flow. No performance or hosted browser measurements.

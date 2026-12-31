@@ -1,0 +1,399 @@
+import { LitElement, html, nothing } from "lit";
+import "@hawk2/quill-reader";
+import type { QuillReader, SelectionAnchor } from "@hawk2/quill-reader";
+
+interface Book {
+  document: string;
+  revision: string;
+  title: string;
+  edition: string;
+  verification: string;
+  requires_original: boolean;
+}
+interface Note {
+  id: string;
+  node: string | null;
+  mine: boolean;
+  text: string | null;
+}
+interface Page<T> {
+  items: T[];
+  next: string | null;
+}
+function uuid() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  let time = Date.now();
+  for (let i = 5; i >= 0; i--) {
+    bytes[i] = time % 256;
+    time = Math.floor(time / 256);
+  }
+  bytes[6] = 112 | (bytes[6]! & 15);
+  bytes[8] = 128 | (bytes[8]! & 63);
+  return Array.from(bytes, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+class Library extends LitElement {
+  protected override createRenderRoot() {
+    return this;
+  }
+  #key = "";
+  private library?: Page<Book>;
+  private book?: Book;
+  private notes?: Page<Note>;
+  private anchor?: SelectionAnchor;
+  private results: string[] = [];
+  private status = "";
+  private active?: AbortController;
+  private get reader() {
+    return this.querySelector<QuillReader>("quill-reader");
+  }
+  private get base() {
+    return (
+      "/v1/documents/" +
+      this.book!.document +
+      "/revisions/" +
+      this.book!.revision
+    );
+  }
+  private signOut() {
+    this.active?.abort();
+    this.active = undefined;
+    this.reader?.close();
+    this.#key = "";
+    this.library = undefined;
+    this.resetBook();
+    this.status = "";
+    this.requestUpdate();
+  }
+  override disconnectedCallback() {
+    this.signOut();
+    super.disconnectedCallback();
+  }
+  private resetBook() {
+    this.reader?.close();
+    this.notes = undefined;
+    this.anchor = undefined;
+    this.book = undefined;
+    this.results = [];
+  }
+  private async run(task: () => Promise<void>) {
+    if (this.active) return;
+    const active = (this.active = new AbortController());
+    this.status = "";
+    this.requestUpdate();
+    try {
+      await task();
+    } catch (e) {
+      if (this.active !== active) return;
+      if (!this.library) this.#key = "";
+      this.status =
+        e instanceof Error && e.name === "LibraryError"
+          ? e.message
+          : "Unable to reach Quill. Check the service and try again.";
+    } finally {
+      if (this.active === active) {
+        this.active = undefined;
+        this.requestUpdate();
+      }
+    }
+  }
+  private async api<T>(
+    path: string,
+    method = "GET",
+    body?: unknown,
+  ): Promise<T> {
+    const signal = this.active!.signal;
+    const response = await fetch(path, {
+      signal,
+      method,
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+      headers: {
+        Authorization: "Bearer " + this.#key,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const result =
+      response.ok && response.status !== 204
+        ? await response.json()
+        : undefined;
+    signal.throwIfAborted();
+    if (!response.ok) {
+      if ([401, 403].includes(response.status)) {
+        this.signOut();
+        this.status = "Access denied. Check your key and try again.";
+        this.requestUpdate();
+      }
+      throw Object.assign(
+        Error(
+          "Request failed (" +
+            response.status +
+            "). Check your input and retry.",
+        ),
+        { name: "LibraryError" },
+      );
+    }
+    if (result?.requires_original === true) {
+      this.resetBook();
+      throw Object.assign(Error("This revision requires its original page."), {
+        name: "LibraryError",
+      });
+    }
+    return result;
+  }
+  private catalog(cursor = "") {
+    return this.run(async () => {
+      const page = await this.api<Page<Book>>(
+        "/v1/documents?limit=20" +
+          (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+      );
+      this.library = page;
+      this.resetBook();
+    });
+  }
+  private login(event: SubmitEvent) {
+    event.preventDefault();
+    if (this.active) return;
+    const form = event.currentTarget as HTMLFormElement;
+    this.#key = String(new FormData(form).get("key")).trim();
+    form.reset();
+    void this.catalog();
+  }
+  private read(node?: string) {
+    const book = this.book;
+    if (!book || book.requires_original) return;
+    void this.reader?.open(
+      {
+        document: book.document,
+        revision: book.revision,
+        url: new URL(this.base + "/content", location.origin).href,
+        worker: "/worker.js",
+        wasm: "/quilldoc.wasm",
+        token: this.#key,
+      },
+      node,
+    );
+  }
+  private choose(book: Book) {
+    return this.run(async () => {
+      this.resetBook();
+      this.requestUpdate();
+      await this.updateComplete;
+      if (!this.active) return;
+      this.book = book;
+      this.requestUpdate();
+      await this.updateComplete;
+      if (book.requires_original || this.book !== book) return;
+      await this.loadNotes();
+      this.read();
+    });
+  }
+  private async loadNotes(cursor = "") {
+    this.notes = await this.api<Page<Note>>(
+      this.base +
+        "/annotations" +
+        (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+    );
+  }
+  private search(event: SubmitEvent) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget as HTMLFormElement);
+    void this.run(async () => {
+      this.results = [];
+      const result = await this.api<{ matches: { node: string }[] }>(
+        this.base + "/search",
+        "POST",
+        Object.fromEntries(fields),
+      );
+      this.results = result.matches.map((m) => m.node);
+      if (this.results.length) this.read(this.results[0]);
+      else this.status = "No matching passage in this edition.";
+    });
+  }
+  private capture() {
+    const selection = this.reader?.selection();
+    if (!selection) {
+      this.status = "Select text within one passage first.";
+      this.requestUpdate();
+      return;
+    }
+    this.status = "";
+    this.anchor = selection;
+    this.requestUpdate();
+    void this.updateComplete.then(() =>
+      this.querySelector("textarea")?.focus(),
+    );
+  }
+  private save(event: SubmitEvent) {
+    event.preventDefault();
+    const text = String(
+      new FormData(event.currentTarget as HTMLFormElement).get("text"),
+    ).trim();
+    void this.run(async () => {
+      if (!this.anchor) return;
+      await this.api(this.base + "/annotations/" + uuid(), "PUT", {
+        ...this.anchor,
+        text: text || undefined,
+      });
+      this.anchor = undefined;
+      await this.loadNotes();
+      this.status = "Saved privately.";
+    });
+  }
+  private removeNote(id: string) {
+    return this.run(async () => {
+      await this.api(this.base + "/annotations/" + id, "DELETE");
+      await this.loadNotes();
+    });
+  }
+  private notebook() {
+    return html`<aside>
+      <h2>Private notes</h2>
+      ${this.anchor
+        ? html`<form @submit=${this.save}>
+            <textarea
+              name="text"
+              aria-label="Private note"
+              placeholder="Leave blank for a highlight"
+            ></textarea
+            ><button>Save</button
+            ><button
+              type="button"
+              @click=${() => {
+                this.anchor = undefined;
+                this.requestUpdate();
+              }}
+            >
+              Cancel
+            </button>
+          </form>`
+        : html`<p>Select a passage to highlight it or add a note.</p>
+            <al-button
+              variant="outline"
+              @mousedown=${(e: Event) => e.preventDefault()}
+              @click=${this.capture}
+              >Add note</al-button
+            >`}
+      ${this.notes?.items.map(
+        (note) =>
+          html`<section>
+            <p>${note.text || "Highlight"}</p>
+            ${note.node
+              ? html`<button @click=${() => this.read(note.node!)}>
+                  View passage
+                </button>`
+              : "Needs review"}${note.mine
+              ? html`<button @click=${() => this.removeNote(note.id)}>
+                  Delete
+                </button>`
+              : nothing}
+          </section>`,
+      )}
+      ${this.notes?.next
+        ? html`<button
+            @click=${() => this.run(() => this.loadNotes(this.notes!.next!))}
+          >
+            More notes
+          </button>`
+        : nothing}
+      <button @click=${() => this.run(() => this.loadNotes())}>
+        Refresh notes
+      </button>
+    </aside>`;
+  }
+  private workspace() {
+    const book = this.book;
+    return html`<main>
+      <nav>
+        <h2>Library</h2>
+        ${this.library!.items.map(
+          (item) =>
+            html`<button
+              aria-current=${item === book}
+              @click=${() => this.choose(item)}
+            >
+              ${item.title}<small>${item.edition}</small>
+            </button>`,
+        )}
+        ${this.library!.next
+          ? html`<button @click=${() => this.catalog(this.library!.next!)}>
+              Next page →
+            </button>`
+          : nothing}
+        <button @click=${() => this.catalog()}>Refresh library</button>
+      </nav>
+      ${!book
+        ? html`<section class="intro">
+            <h1>
+              ${this.library!.items.length
+                ? "Choose a book"
+                : "No books on this page"}
+            </h1>
+          </section>`
+        : html` <div class="paper">
+              <small>${book.verification}</small>
+              <h1>${book.title}</h1>
+              ${book.requires_original
+                ? html`<p>
+                    This edition needs its original page alongside the text.
+                    Reading is unavailable until the source viewer is ready.
+                  </p>`
+                : html` <form class="search" @submit=${this.search}>
+                      <input
+                        name="query"
+                        aria-label="Assignment"
+                        required
+                        placeholder="Page 7 problem 1"
+                      /><input
+                        name="namespace"
+                        aria-label="Namespace"
+                        value="body"
+                        required
+                      /><button>Find</button>
+                    </form>
+                    <button @click=${() => this.read()}>From beginning</button>
+                    ${this.results.map(
+                      (node, i) =>
+                        html`<button @click=${() => this.read(node)}>
+                          Match ${i + 1}
+                        </button>`,
+                    )}
+                    <quill-reader></quill-reader>`}
+            </div>
+            ${book.requires_original ? nothing : this.notebook()}`}
+    </main>`;
+  }
+  protected override render() {
+    return html`<header>
+        <svg width="32" height="36" viewBox="0 0 32 36" aria-hidden="true">
+          <path
+            fill="#f4ce87"
+            d="M3 30L8 9 30 2 24 23 6 32 16 20A4 4 0 1 0 13 18Z"
+          /></svg
+        >Quill <small>Hunter study library</small>${this.library
+          ? html`<button @click=${this.signOut}>Sign out</button>`
+          : nothing}
+      </header>
+      <div role="status">${this.status || (this.active ? "Loading…" : "")}</div>
+      ${this.library
+        ? this.workspace()
+        : html`<form class="login" @submit=${this.login}>
+            <small>Local workspace</small>
+            <h1>Open your library</h1>
+            <label
+              >Access key<input
+                name="key"
+                type="password"
+                autocomplete="off"
+                required
+            /></label>
+            <p>
+              Use the key from <code>.quill-local/.token</code> on this
+              computer.
+            </p>
+            <button>Open library →</button>
+          </form>`}`;
+  }
+}
+customElements.define("quill-app", Library);

@@ -1,0 +1,191 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  color: #172f42;
+  background: #f6f5f0;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #132f46;
+  color: white;
+  padding: 16px 4%;
+  font:
+    32px Georgia,
+    serif;
+}
+small {
+  display: block;
+  font: 600 11px/1.6 system-ui;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #83632f;
+}
+header small {
+  color: #c4d1db;
+  margin-right: auto;
+}
+header button {
+  color: white;
+}
+h1,
+h2 {
+  font:
+    normal 36px/1.15 Georgia,
+    serif;
+  margin: 10px 0 24px;
+}
+h2 {
+  font-size: 24px;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  border: 1px solid #ccd2d4;
+  background: white;
+  border-radius: 6px;
+  padding: 10px;
+  min-width: 0;
+}
+button {
+  border: 0;
+  cursor: pointer;
+  color: #1a5965;
+  background: transparent;
+  font-weight: 600;
+  font-size: 14px;
+}
+button:hover,
+button[aria-current="true"] {
+  background: #dee9e6;
+  color: #143c48;
+}
+form button:first-of-type {
+  background: #185361;
+  color: white;
+  padding: 12px 20px;
+}
+form button:hover {
+  filter: brightness(1.15);
+}
+textarea,
+.login input {
+  width: 100%;
+  display: block;
+  margin: 8px 0;
+}
+textarea {
+  min-height: 100px;
+}
+.login,
+.paper {
+  background: white;
+  border: 1px solid #deded7;
+  padding: clamp(18px, 4vw, 60px);
+  border-radius: 10px;
+}
+.login {
+  max-width: 440px;
+  margin: 10vh auto;
+  box-shadow: 0 14px 38px #142f4610;
+}
+main {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(0, 3.5fr) minmax(
+      200px,
+      1.2fr
+    );
+  gap: 3vw;
+  max-width: 1550px;
+  padding: 0 4%;
+  margin: auto;
+}
+nav,
+aside,
+.intro {
+  padding: 24px 0;
+}
+nav button {
+  display: block;
+  text-align: left;
+  width: 100%;
+}
+aside section,
+article {
+  border-top: 1px solid #deded7;
+  margin-top: 20px;
+}
+aside p,
+.login p {
+  color: #526472;
+  font-size: 14px;
+}
+[role="status"] {
+  min-height: 44px;
+  padding: 10px 4%;
+  color: #854825;
+}
+.search {
+  display: grid;
+  grid-template-columns: 1fr 6em auto;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+article {
+  font:
+    20px/1.65 Georgia,
+    serif;
+  padding: 24px 0;
+}
+.folio {
+  font: 600 14px system-ui;
+  color: #83632f;
+}
+.subproblem {
+  margin-left: 1.5em;
+}
+.instruction {
+  font-style: italic;
+}
+.formula {
+  overflow: auto;
+}
+::selection {
+  background: #ffe4a3;
+}
+@media (max-width: 850px) {
+  main {
+    display: block;
+  }
+  nav {
+    padding-top: 0;
+  }
+  nav h2 {
+    margin: 0;
+  }
+  nav button {
+    display: inline-block;
+    width: auto;
+  }
+  header small {
+    font-size: 9px;
+  }
+  .search {
+    grid-template-columns: 1fr 5em;
+  }
+  .search input:first-child {
+    grid-column: 1/-1;
+  }
+  .login {
+    margin: 5vh 4%;
+  }
+}

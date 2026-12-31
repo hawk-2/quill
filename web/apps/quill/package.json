@@ -1,5 +1,10 @@
 {
   "name": "@hawk2/quill",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@hawk2/alula-source": "https://codeload.github.com/hawk-2/alula/tar.gz/ea7f236a881e6dda6b174249fb8a07632ef3d4f3",
+    "@hawk2/quill-reader": "workspace:*",
+    "lit": "3.3.3"
+  }
 }

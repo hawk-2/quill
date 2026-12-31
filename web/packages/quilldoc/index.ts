@@ -76,7 +76,11 @@ export class QuillDoc {
     private readonly source: RangeSource,
   ) {}
 
-  static async open(module: WebAssembly.Module, source: RangeSource) {
+  static async open(
+    module: WebAssembly.Module,
+    source: RangeSource,
+    expected?: { document: string; revision: string },
+  ) {
     const size = source.size;
     if (size < 128n || size > 0xffffffffffffffffn)
       throw new QuillDocError("InvalidFormat");
@@ -84,6 +88,16 @@ export class QuillDoc {
     const wasm = instantiate(module);
     put(wasm, header);
     check(wasm.openHeader(size));
+    if (expected) {
+      const ids = Array.from(header.subarray(56, 88), (x) =>
+        x.toString(16).padStart(2, "0"),
+      ).join("");
+      if (
+        ids.slice(0, 32) !== expected.document ||
+        ids.slice(32) !== expected.revision
+      )
+        throw new QuillDocError("RevisionChanged");
+    }
     const data = view(header);
     const offset = data.getBigUint64(40, true);
     const length = Number(data.getBigUint64(48, true));

@@ -12,11 +12,16 @@
     "lint": "zig fmt --check src tests build.zig build.zig.zon && prettier --check package.json web benchmarks/*.ts tests/**/*.ts tsconfig.json",
     "typecheck": "tsc --noEmit",
     "test": "zig build install proto wasm local && bun tests/conformance/golden.ts && bun test tests/integration",
-    "build": "zig build proto wasm && bun run typecheck"
+    "build": "zig build proto wasm && bun run typecheck && bun run build:web",
+    "build:web": "tsc -p web/apps/quill/node_modules/@hawk2/alula-source/packages/alula/tsconfig.build.json --outDir zig-out/alula && bun web/build.ts",
+    "web": "zig build wasm && bun run build:web && bun web/dev.ts",
+    "test:browser": "zig build local wasm && bun run build:web && bun tests/browser/reader.ts"
   },
   "devDependencies": {
     "@noble/hashes": "1.8.0",
     "@types/bun": "1.4.5",
+    "lit": "3.3.3",
+    "playwright-core": "1.66.1",
     "prettier": "3.6.2",
     "typescript": "5.9.3"
   }

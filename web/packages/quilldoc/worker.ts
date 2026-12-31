@@ -2,7 +2,13 @@ import { type SemanticNode, QuillDoc, QuillDocError } from "./index";
 import { httpSource } from "./http";
 
 export type Request =
-  | { op: "open"; wasm: ArrayBuffer; url: string; token?: string }
+  | {
+      op: "open";
+      wasm: ArrayBuffer;
+      url: string;
+      token?: string;
+      expected?: { document: string; revision: string };
+    }
   | { op: "node"; id?: string }
   | { op: "chunk"; id: number; kind: number }
   | { op: "close" };
@@ -38,7 +44,7 @@ async function execute(request: Request) {
           active.signal,
           request.token,
         );
-        current = await QuillDoc.open(module, source);
+        current = await QuillDoc.open(module, source, request.expected);
         worker.postMessage({ ok: true });
         break;
       }
