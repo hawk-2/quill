@@ -66,6 +66,7 @@ pub fn build(b: *std.Build) void {
     backend.addImport("quilldoc", core);
     backend.addImport("httpz", httpz);
     integration.addImport("backend", backend);
+    integration.addImport("quilldoc", core);
     integration.addAnonymousImport("prior_book", .{ .root_source_file = b.path("tests/conformance/previous.quilldoc") });
     const api = b.createModule(.{ .root_source_file = b.path("src/server/main.zig"), .target = target, .optimize = optimize, .link_libc = true });
     api.addImport("backend", backend);

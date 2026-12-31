@@ -127,6 +127,32 @@ pub const Query = struct {
         return record;
     }
 
+    /// Only the immediate predecessor's IDs are meaningful in these maps.
+    /// Return null for no explicit mapping. Deleted nodes have an empty list.
+    pub fn mapping(self: *Query, prior: q.Id, old: q.Id) !?s.Revision {
+        if (!q.validId(old) or !std.mem.eql(u8, &prior, &(self.manifest.previous orelse return error.RevisionMismatch))) return error.RevisionMismatch;
+        var result: ?s.Revision = null;
+        var maps = self.manifest.maps.children();
+        while (maps.rest.len > 0) {
+            const id: u32 = @intCast((try maps.next()).n);
+            const bytes = try self.chunk(id, .revision);
+            if (bytes.len > self.scan_budget) return limit;
+            self.scan_budget -= bytes.len;
+            const array = try q.cbor.parse(bytes);
+            try array.expect(.array);
+            var it = array.children();
+            while (it.rest.len > 0) {
+                if (self.remaining == 0) return limit;
+                self.remaining -= 1;
+                const change = try s.Revision.parse(try it.next());
+                if (!std.mem.eql(u8, &old, &change.old)) continue;
+                if (result != null) return bad;
+                result = change;
+            }
+        }
+        return result;
+    }
+
     pub fn page(self: *Query, namespace: []const u8, label: []const u8) ![]const Span {
         try ix.checkLabel(namespace);
         try ix.checkLabel(label);

@@ -18,3 +18,4 @@ pub const tasks = @import("worker/tasks.zig");
 pub const credentials = @import("storage/credentials.zig");
 pub const validation = @import("worker/validation.zig");
 pub const accounts = @import("auth/accounts.zig");
+pub const anchors = @import("collaboration/anchors.zig");

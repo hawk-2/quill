@@ -325,3 +325,9 @@ Cloud requests now resolve the verified Identity Platform subject through a proj
 The API and validation worker compiled. Local zig build test local passed 76/76. Synthetic account lookup and Firestore tests verified refusal of unlinked accounts, administrator checks, no role grants, no raw subject in writes, stable retry identity, denial after revocation and malformed link rejection.
 
 Added transactional membership revocation with a current administrator check, update-time precondition, bounded reason codes and a create-only audit event. Local zig build test api local passed 76/76 including lost administrator privileges, role clearing, repeated revocation and subsequent access denial.
+
+### M7 in progress — revision-aware anchors
+
+Added a bounded revision-map lookup to the native query session and a collaboration anchor module. Capture retains exact text and up to 32 context bytes on each side at UTF-8 boundaries. Resolution checks content hashes first, then uses the immediate predecessor's explicit mappings or preserved logical ID. Multiple matches, deletions and selections spanning more than one replacement do not move the annotation automatically. Selection size is provisionally limited to 4096 bytes. Strings borrow the query arena.
+
+Local zig build test passed 77/77. Paired QuillDoc fixtures exercised unchanged and merged nodes, split and deleted selections, forged exact text, ambiguity and multibyte offsets. Persistence and client integration remain pending.

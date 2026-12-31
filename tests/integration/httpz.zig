@@ -891,3 +891,51 @@ test "validation worker binds the registered source, revision and predecessor be
     try t.expectEqual(.completed, completed.state);
     try t.expectEqualSlices(u8, &plan.candidate.digest, &completed.receipt.?.digest);
 }
+
+test "annotation anchors resolve exact text across validated revision mappings only" {
+    const q = @import("quilldoc");
+    const Anchor = backend.anchors.Anchor;
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var old = try q.reader.Reader.open(a, q.reader.Source.bytes(@embedFile("prior_book")), .{}, &.{});
+    defer old.deinit();
+    var new = try q.reader.Reader.open(a, q.reader.Source.bytes(@embedFile("book")), .{}, &.{});
+    defer new.deinit();
+    const scratch = try a.alloc(u8, 1 << 20);
+    var before = try q.query.Query.init(&old, try a.alloc(u8, 1 << 20), scratch, .{});
+    var after = try q.query.Query.init(&new, try a.alloc(u8, 1 << 20), scratch, .{});
+    var id = old.header.document;
+    id[15] = 5;
+    const unchanged = try Anchor.capture(&before, id, 1, 5);
+    const direct = (try unchanged.resolve(&after)).?;
+    try t.expectEqualStrings("xpla", direct.exact);
+    try t.expectEqualSlices(u8, &new.header.revision, &direct.revision);
+    id[15] = 19;
+    const merged = try Anchor.capture(&before, id, 0, 3);
+    const moved = (try merged.resolve(&after)).?;
+    try t.expectEqual(21, moved.node[15]);
+    try t.expectEqual(6, moved.start);
+    try t.expectEqualStrings("end", moved.exact);
+    id[15] = 20;
+    const deleted = try Anchor.capture(&before, id, 0, 7);
+    try t.expect(try deleted.resolve(&after) == null);
+    id[15] = 17;
+    const split = try Anchor.capture(&before, id, 0, 2);
+    try t.expect(try split.resolve(&after) == null);
+    var forged = unchanged;
+    forged.exact = "fake";
+    try t.expectError(error.InvalidAnchor, forged.resolve(&after));
+    var buf: [128]u8 = undefined;
+    var ends: [4]u32 = undefined;
+    const bytes = try q.schema.writeRecord(&buf, id, .paragraph, "\xa2\x01\x80\x02\x63\xc3\xa9!", &ends);
+    const record = try q.schema.Record.parse(bytes, &ends);
+    try t.expectError(error.InvalidAnchor, Anchor.fromRecord(old.header.document, old.header.revision, record, 1, 2));
+    const accent = try Anchor.fromRecord(old.header.document, old.header.revision, record, 0, 2);
+    try t.expectEqualStrings("é", accent.exact);
+    id[15] = 18;
+    const repeated = try q.schema.writeRecord(&buf, id, .paragraph, "\xa2\x01\x80\x02\x61t", &ends);
+    const ambiguous = try Anchor.fromRecord(old.header.document, old.header.revision, try q.schema.Record.parse(repeated, &ends), 0, 1);
+    try t.expectError(error.AmbiguousAnchor, ambiguous.resolve(&after));
+}
