@@ -58,6 +58,7 @@ pub const Job = struct {
     receipt: ?Artifact = null,
     failure: ?Failure = null,
     attempts: u16 = 0,
+    retry_at: i64 = 0,
     max_attempts: u16,
     dispatch_pending: bool = true,
 
@@ -74,7 +75,8 @@ pub const Job = struct {
             .claim => |request| {
                 if (!q.validId(request.worker)) return error.InvalidLease;
                 switch (self.state) {
-                    .queued, .retryable_failure => {},
+                    .queued => {},
+                    .retryable_failure => if (now < self.retry_at) return error.RetryLater,
                     .running => {
                         const current = self.lease orelse return error.InvalidJob;
                         if (current.expires > now) return error.Busy;
@@ -99,6 +101,7 @@ pub const Job = struct {
                 self.fence = try std.math.add(u64, self.fence, 1);
                 self.lease = .{ .worker = request.worker, .expires = expires, .fence = self.fence };
                 self.state = .running;
+                self.retry_at = 0;
                 self.failure = null;
                 self.dispatch_pending = false;
                 self.attempts += 1;
@@ -117,7 +120,12 @@ pub const Job = struct {
             .fail => |request| {
                 try self.requireWorker(request.lease.worker, request.lease.fence, now);
                 const retry = self.attempts < self.max_attempts and (request.reason == .transient or request.reason == .model);
-                self.failure = request.reason;
+                // Delay doubles after each attempt, capped at five minutes.
+                // The queue schedules the deadline. Workers never sleep on a lease.
+                const shift: u6 = @intCast(@min(self.attempts -| 1, 6));
+                const seconds = @min(@as(i64, 5) << shift, 300);
+                self.retry_at = if (retry) try std.math.add(i64, now, seconds) else 0;
+                self.failure = if (!retry and request.reason == .model) .review else request.reason;
                 self.lease = null;
                 self.dispatch_pending = retry;
                 self.state = if (retry) .retryable_failure else .blocked;
@@ -125,6 +133,7 @@ pub const Job = struct {
             .cancel => {
                 if (self.state == .completed) return error.Conflict;
                 self.state = .cancelled;
+                self.retry_at = 0;
                 self.dispatch_pending = false;
                 self.lease = null;
             },

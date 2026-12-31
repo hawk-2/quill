@@ -639,3 +639,40 @@ test "checkpoint reuse pins source, configuration, approval and actual bytes acr
     const reused = (try store.checkpoint(a, plan, doc, candidate.revision, candidate.revision)).?;
     try t.expectEqualStrings("Study", reused.checkpoint.output.nodes[0].text);
 }
+
+test "retry deadline survives persistence, caps delay and never retries unknown usage" {
+    const t = std.testing;
+    const jobs = backend.jobs;
+    const worker = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    var revision = worker;
+    revision[15] = 2;
+    var job = jobs.Job{ .max_attempts = 9, .input = .{ .document = worker, .revision = revision, .source = .{1} ** 32, .configuration = .{2} ** 32, .region = .{3} ** 32, .stage = .extract, .parser_versions = "test", .schema_version = 1, .model_policy = "fixture" } };
+    const claim = jobs.Command{ .claim = .{ .worker = worker, .seconds = 20 } };
+    var now: i64 = 100;
+    for ([_]i64{ 5, 10, 20, 40, 80, 160, 300, 300 }) |delay| {
+        try job.apply(claim, now);
+        const lease = job.lease.?;
+        var uncertain = job;
+        try uncertain.apply(.{ .fail = .{ .lease = lease, .reason = .unknown_outcome } }, now);
+        try t.expectEqual(.blocked, uncertain.state);
+        try t.expect(!uncertain.dispatch_pending);
+        try job.apply(.{ .fail = .{ .lease = lease, .reason = .transient } }, now);
+        now += delay;
+        const raw = try std.json.Stringify.valueAlloc(t.allocator, job, .{});
+        defer t.allocator.free(raw);
+        const parsed = try std.json.parseFromSlice(jobs.Job, t.allocator, raw, .{});
+        defer parsed.deinit();
+        var restored = parsed.value;
+        try t.expectEqual(now, restored.retry_at);
+        try t.expectError(error.RetryLater, restored.apply(claim, now - 1));
+        try t.expect(restored.dispatch_pending);
+        try restored.apply(.cancel, now - 1);
+        try t.expectEqual(0, restored.retry_at);
+        try t.expect(!restored.dispatch_pending);
+    }
+    try job.apply(claim, now);
+    try job.apply(.{ .fail = .{ .lease = job.lease.?, .reason = .model } }, now);
+    try t.expectEqual(.review, job.failure.?);
+    try t.expectEqual(.blocked, job.state);
+    try t.expect(!job.dispatch_pending);
+}

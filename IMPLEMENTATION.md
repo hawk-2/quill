@@ -293,3 +293,9 @@ Bun lint, build, type checking and conformance passed. All four Bun integration 
 Jobs.checkpoint reads completed region_jobs receipts from the same document and an explicitly selected revision. The plan derives the stage key from the full extraction cache identity. The worker rechecks both approved definitions and the unchanged receipt after the object read. No global cache scan or new storage layer is needed. Jobs.finishExtraction enforces plan binding and shares the generation, digest, ownership and warning checks with reuse. Generic completion cannot bypass this validation. Warnings return ReviewRequired for the caller to route to human review.
 
 Local zig build test api local passed 70/70. Synthetic transport tests cover same-revision and earlier-revision hits, missing and pending work, a changed prompt, generation mismatch, bad digest, approval withdrawal during read, rejected warning output, generic completion denial and a successful fenced write followed by retrieval. Live GCS/Firestore reuse, dispatch and review queue integration remain untested.
+
+### M6 in progress — bounded retry timing
+
+Added a durable retry_at timestamp to the shared job state and Firestore index fields. Transient and model failures back off from 5 seconds to 300 seconds with a finite attempt limit. Early delivery cannot claim the job. Exhausted model failures block for human review. Unknown usage remains blocked. The delay cap is provisional until queue measurements are available.
+
+Local zig build test api local passed 71/71, including restored deadlines, capped delays, cancellation and unknown-outcome handling. Both hosted jobs on cb7b048 passed in run 52930623817. No cloud resources were created.

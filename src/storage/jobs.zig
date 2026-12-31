@@ -82,6 +82,7 @@ pub const Jobs = struct {
             .record = fs.text(try std.json.Stringify.valueAlloc(a, job, .{})),
             .state = fs.text(@tagName(job.state)),
             .dispatch_pending = fs.flag(job.dispatch_pending),
+            .retry_at = try fs.Integer.from(a, job.retry_at),
             .lease_expires = try fs.Integer.from(a, if (job.lease) |l| l.expires else @as(i64, 0)),
             .fence = try fs.Integer.from(a, job.fence),
             .stage = fs.text(@tagName(job.input.stage)),
