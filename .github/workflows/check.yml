@@ -53,6 +53,7 @@ jobs:
       - run: |
           bash native/prepare.sh
           echo "$PWD/.tools" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile
       - run: bash native/pdfium-prepare.sh
       - run: bash native/notices.sh --pdfium
       - name: Build and verify PDFium offline in the pinned Linux image
@@ -60,6 +61,9 @@ jobs:
           bash native/offline.sh bash -euo pipefail <<'CHECKS'
           bash native/pdfium.sh
           bash native/epub.sh
-          zig build install pdfium-test ingest --summary all
+          zig build install pdfium-test ingest local wasm --summary all
+          bun run build:web
           CHECKS
       - run: bash tests/integration/worker.sh
+      - name: Check local PDF ingestion and source comparison in Chromium
+        run: CHROMIUM="$(command -v google-chrome)" bun tests/browser/ingestion.ts

@@ -130,3 +130,5 @@ Choose Exercise, enter `page 7 problem 1` with the body namespace and select Fin
 Run `bun run test:browser` with Chromium at /usr/bin/chromium or set CHROMIUM to its executable. This runs an isolated local instance with temporary data. The Bun loopback proxy is for development only. GCP browser sign-in and hosting remain pending.
 
 For an authorized PDF configured as an original in [catalog.json](docs/API.md), choose Compare original to view physical pages alongside a reviewed edition. Unreviewed editions open on the PDF. Search for a page or problem to display an individual mapped match with its source. Unmapped text stays hidden. The current viewer accepts PDFs up to 512 MiB, subject to the local service's smaller 256 MiB limit. Encrypted sources and non-PDF originals are unsupported.
+
+After preparing PDFium and EPUB dependencies, run `bun run test:browser:pdf` to exercise ingestion through the browser. It runs the native worker directly on the repository-owned synthetic Roman numeral PDF, validates its output and opens a temporary authenticated catalog. Use the isolated ingestion launcher for imported documents.
