@@ -6,6 +6,7 @@
   "dependencies": {
     "@hawk2/quilldoc": "workspace:*",
     "katex": "0.19.6",
-    "lit": "3.3.3"
+    "lit": "3.3.3",
+    "pdfjs-dist": "6.5.438"
   }
 }

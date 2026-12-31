@@ -128,3 +128,5 @@ Open http://127.0.0.1:5173 and enter the key from `.quill-local/.token`. Use the
 Choose Exercise, enter `page 7 problem 1` with the body namespace and select Find. Select text in a single passage and choose Add note. Save an empty note for a private highlight. Use View passage to return to that node. Notes remain on this machine. The reader withholds documents that require simultaneous original display.
 
 Run `bun run test:browser` with Chromium at /usr/bin/chromium or set CHROMIUM to its executable. This runs an isolated local instance with temporary data. The Bun loopback proxy is for development only. GCP browser sign-in and hosting remain pending.
+
+For an authorized PDF configured as an original in [catalog.json](docs/API.md), choose Compare original to view physical pages alongside a reviewed edition. Unreviewed editions show the PDF alone. The current viewer accepts PDFs up to 512 MiB, subject to the local service's smaller 256 MiB limit. Encrypted sources and non-PDF originals are unsupported.

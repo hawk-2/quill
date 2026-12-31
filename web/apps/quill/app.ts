@@ -1,6 +1,10 @@
 import { LitElement, html, nothing } from "lit";
 import "@hawk2/quill-reader";
-import type { QuillReader, SelectionAnchor } from "@hawk2/quill-reader";
+import type {
+  OriginalPages,
+  QuillReader,
+  SelectionAnchor,
+} from "@hawk2/quill-reader";
 
 interface Book {
   document: string;
@@ -9,6 +13,7 @@ interface Book {
   edition: string;
   verification: string;
   requires_original: boolean;
+  original_available: boolean;
 }
 interface Note {
   id: string;
@@ -38,6 +43,7 @@ class Library extends LitElement {
   #key = "";
   private library?: Page<Book>;
   private book?: Book;
+  private comparing = false;
   private notes?: Page<Note>;
   private anchor?: SelectionAnchor;
   private results: string[] = [];
@@ -69,6 +75,8 @@ class Library extends LitElement {
     super.disconnectedCallback();
   }
   private resetBook() {
+    this.comparing = false;
+    this.querySelector<OriginalPages>("quill-original")?.close();
     this.reader?.close();
     this.notes = undefined;
     this.anchor = undefined;
@@ -182,12 +190,29 @@ class Library extends LitElement {
       await this.updateComplete;
       if (!this.active) return;
       this.book = book;
+      this.comparing = book.requires_original;
       this.requestUpdate();
       await this.updateComplete;
-      if (book.requires_original || this.book !== book) return;
+      if (this.book !== book) return;
+      if (book.requires_original) {
+        this.openSource();
+        return;
+      }
       await this.loadNotes();
       this.read();
     });
+  }
+  private openSource() {
+    void this.querySelector<OriginalPages>("quill-original")?.open(
+      new URL(this.base + "/original", location.origin).href,
+      this.#key,
+    );
+  }
+  private async compare() {
+    this.comparing = !this.comparing;
+    this.requestUpdate();
+    await this.updateComplete;
+    if (this.comparing) this.openSource();
   }
   private async loadNotes(cursor = "") {
     this.notes = await this.api<Page<Note>>(
@@ -334,10 +359,18 @@ class Library extends LitElement {
         : html` <div class="paper">
               <small>${book.verification}</small>
               <h1>${book.title}</h1>
+              ${book.original_available && !book.requires_original
+                ? html`<button @click=${this.compare}>
+                    ${this.comparing ? "Hide original" : "Compare original"}
+                  </button>`
+                : nothing}
+              ${this.comparing
+                ? html`<quill-original></quill-original>`
+                : nothing}
               ${book.requires_original
                 ? html`<p>
-                    This edition needs its original page alongside the text.
-                    Reading is unavailable until the source viewer is ready.
+                    Unreviewed text is hidden until its source pages can be
+                    matched.
                   </p>`
                 : html` <form class="search" @submit=${this.search}>
                       <input

@@ -62,6 +62,68 @@ try {
     );
     await button("Delete").click();
     await page.getByText("Study this passage").waitFor({ state: "detached" });
+    // A synthetic transport isolates display policy from PDF ingestion.
+    const pdf = await Bun.file("tests/integration/quill.pdf").bytes();
+    const originalTag = '"fixture"';
+    let requests = 0;
+    let changed = false;
+    await page.route("**/v1/documents?*", async (route) => {
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              document: "01900000000070008000000000000001",
+              revision: "01900000000070008000000000000017",
+              title: "Synthetic PDF",
+              verification: "unreviewed",
+              original_available: true,
+              requires_original: true,
+            },
+          ],
+          next: null,
+        },
+      });
+    });
+    await page.route("**/original", async (route) => {
+      const headers = route.request().headers();
+      assert(headers.authorization?.startsWith("Bearer "));
+      if (requests++) assert.equal(headers["if-match"], originalTag);
+      const match = /^bytes=(\d+)-(\d+)$/.exec(headers.range!);
+      assert(match);
+      const start = Number(match[1]),
+        end = Number(match[2]);
+      assert(end < pdf.length);
+      await route.fulfill({
+        status: 206,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Range": "bytes " + start + "-" + end + "/" + pdf.length,
+          ETag: changed && requests > 1 ? '"changed"' : originalTag,
+        },
+        body: Buffer.from(pdf.slice(start, end + 1)),
+      });
+    });
+    await button("Refresh library").click();
+    await button("Synthetic PDF").click();
+    const canvas = page.locator("quill-original canvas");
+    await canvas.waitFor();
+    assert(requests >= 2);
+    assert.equal(await page.locator("quill-reader").count(), 0);
+    assert(
+      await canvas.evaluate((el: HTMLCanvasElement) =>
+        el
+          .getContext("2d")!
+          .getImageData(0, 0, el.width, el.height)
+          .data.some((x, i) => i % 4 === 0 && x < 100),
+      ),
+    );
+    changed = true;
+    requests = 0;
+    await button("Synthetic PDF").click();
+    await page.getByRole("alert").waitFor();
+    assert(requests >= 2);
+    assert.equal(await canvas.count(), 0);
+    assert.equal(await page.locator("quill-reader").count(), 0);
     await button("Sign out").click();
     await button("Open library").waitFor();
     assert.equal(await page.locator("quill-reader").count(), 0);

@@ -68,7 +68,7 @@ Bun.serve({
     }
     const path = url.pathname === "/" ? "/index.html" : url.pathname;
     if (
-      !/^\/(index\.html|style\.css|katex\.min\.css|licenses\.txt|bootstrap\.js|worker\.js|quilldoc\.wasm|fonts\/[\w-]+\.(woff2?|ttf))$/.test(
+      !/^\/(index\.html|style\.css|katex\.min\.css|licenses\.txt|bootstrap\.js|pdf\.worker\.min\.mjs|worker\.js|quilldoc\.wasm|fonts\/[\w-]+\.(woff2?|ttf))$/.test(
         path,
       )
     )

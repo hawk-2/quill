@@ -88,11 +88,11 @@ pub const App = struct {
         if (cursor) |s| if (s.len == 0 or s.len > 2048) return error.BadRequest;
         const page = try self.publications.list(self.publications.context, req.arena, principal.uid, limit, cursor);
         if (page.items.len > limit) return error.InvalidResponse;
-        const Summary = struct { document: []const u8, revision: []const u8, title: []const u8, edition: []const u8, verification: []const u8, requires_original: bool };
+        const Summary = struct { document: []const u8, revision: []const u8, title: []const u8, edition: []const u8, verification: []const u8, requires_original: bool, original_available: bool };
         const out = try req.arena.alloc(Summary, page.items.len);
         for (page.items, out) |p, *item| {
             try p.readable();
-            item.* = .{ .document = try req.arena.dupe(u8, &std.fmt.bytesToHex(p.document, .lower)), .revision = try req.arena.dupe(u8, &std.fmt.bytesToHex(p.revision, .lower)), .title = p.title, .edition = p.edition, .verification = @tagName(p.state), .requires_original = p.requiresOriginal() };
+            item.* = .{ .document = try req.arena.dupe(u8, &std.fmt.bytesToHex(p.document, .lower)), .revision = try req.arena.dupe(u8, &std.fmt.bytesToHex(p.revision, .lower)), .title = p.title, .edition = p.edition, .verification = @tagName(p.state), .requires_original = p.requiresOriginal(), .original_available = p.original_display and p.original != null };
         }
         return res.json(.{ .items = out, .next = page.next }, .{});
     }

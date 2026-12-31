@@ -231,3 +231,4 @@ export class QuillReader extends LitElement {
   }
 }
 customElements.define("quill-reader", QuillReader);
+export { OriginalPages } from "./original";

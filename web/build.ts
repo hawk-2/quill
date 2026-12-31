@@ -2,6 +2,7 @@ import { cp, mkdir, rm } from "node:fs/promises";
 const outdir = "zig-out/web";
 const app = "web/apps/quill";
 const katex = "web/packages/quill-reader/node_modules/katex";
+const pdf = "web/packages/quill-reader/node_modules/pdfjs-dist";
 await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
 await Bun.build({
@@ -20,6 +21,7 @@ for (const path of [
   "zig-out/bin/quilldoc.wasm",
   katex + "/dist/katex.min.css",
   katex + "/dist/fonts",
+  pdf + "/build/pdf.worker.min.mjs",
 ]) {
   await cp(path, outdir + path.slice(path.lastIndexOf("/")), {
     recursive: true,
@@ -29,6 +31,7 @@ let licenses = "";
 for (const dir of [
   app + "/node_modules/@hawk2/alula-source",
   katex,
+  pdf,
   ...["lit", "lit-html", "lit-element", "@lit/reactive-element"].map(
     (name) => "node_modules/.bun/node_modules/" + name,
   ),

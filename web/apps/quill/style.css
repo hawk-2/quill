@@ -189,3 +189,12 @@ article {
     margin: 5vh 4%;
   }
 }
+quill-original canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #deded7;
+}
+quill-original section {
+  margin: 16px 0;
+}

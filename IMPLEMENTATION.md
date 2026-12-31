@@ -353,3 +353,9 @@ The development proxy binds IPv4 loopback, checks Host and Origin and forwards o
 Chromium exercised the real local API, synthetic catalog, worker range reads, structural lookup, private note creation and deletion, 375px layout width and sign-out. Fixed two integration failures involving relative worker URLs and streamed POST bodies. Google sign-in, original comparison, full semantic rendering, reviewer tools and cloud browser validation remain open.
 
 Local verification passed frozen installation, Bun audit (16 packages), lint, build, conformance regeneration checks, five integration tests with 72 assertions and the standalone Chromium flow. No performance or hosted browser measurements.
+
+### M8 — authorized original PDF pages
+
+Added original_available to the shared catalog and a reusable PDF.js 6.5.438 viewer (Apache-2.0 notice included in the web bundle). The viewer uses authenticated byte ranges, one strong ETag, an initial PDF signature check and physical page navigation. It bounds source size at 512 MiB, concurrent range requests at eight and display resolution at 1600 by 2200 pixels before rounding. These are browser limits chosen to bound resource use. Neither document scripts nor interactive forms are enabled.
+
+Local frozen install, audit (29 packages), lint, web build and five integration tests with 72 assertions passed. Chromium rendered dark pixels from tests/integration/quill.pdf and kept unreviewed text hidden. An injected ETag change exposed a worker shutdown error. Checking the initial range before starting the PDF worker fixed this case. The browser recheck passed including removal of the old canvas on failure. The test uses intercepted catalog and original responses for the PDF cases. It does not validate production transport, complex PDFs or fidelity. Authorized reviewed books can show the original above the text. Unreviewed books currently show only their source, pending verified page pairing.
