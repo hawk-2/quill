@@ -253,3 +253,11 @@ Bun lint, build, type checking and the conformance and integration command passe
 ### M5 checkpoint integrity
 
 Worker completion now checks authorization and the current lease, releases the transaction, reads the pinned object in ranges up to 1 MiB and compares BLAKE3 before opening the final transaction. The final write rechecks approval and fencing. The receipt limit matches the current 256 MiB GCS upload bound. The API and local builds passed with 63/63 Zig tests, including short final reads, changed generations, corrupted content, approval withdrawal during verification and persisted completion using test transports. Live worker delivery remains pending.
+
+### M6 in progress — model policy and reservations
+
+Added src/extraction/models.zig and src/storage/budgets.zig. Exact provider ID and region, lifecycle, task evaluation, image and batch support and token ceilings gate a quote. Rates use integer USD nanodollars with checked arithmetic. No provider IDs or prices are enabled by default. Helium requires exceptional failure, explicit enablement and both escalation caps. The provisional Helium naming rule requires a helium prefix pending provider validation.
+
+Firestore reservations are keyed by stage and lease fence. A duplicate never authorizes dispatch. Preconfigured global, UID digest and document accounts are scoped to a trusted budget window. Escalation also debits a window allowance and a stage allowance across retries. Counters and receipt change in one transaction. Unknown usage holds the reservation. Reconciliation uses the original rates, records overruns and rejects inconsistent repeats. This initial single global account needs contention measurements and bounded workload allocation before production.
+
+Local zig build test api local passed 66/66 tests. Synthetic transport coverage includes each insufficient account, transaction conflict, duplicate reservation, unknown outcome, subsequent budget exhaustion, reconciliation and conflicting usage. These tests do not establish live Firestore concurrency. No billable requests occurred. Worker lease binding, real price validation, direct Vertex dispatch, durable reconciliation scheduling and production budget configuration remain pending. Hosted Linux and PDFium checks passed on 8fceccb (run 52809698530), before the checkpoint and model changes.

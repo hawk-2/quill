@@ -30,6 +30,8 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| run_cli.addArgs(args);
     b.step("quilldoc", "Inspect or validate a QuillDoc container").dependOn(&run_cli.step);
     const test_step = b.step("test", "Run unit, integration and conformance tests");
+    const models = b.createModule(.{ .root_source_file = b.path("src/extraction/models.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = models })).step);
     const pack = b.createModule(.{ .root_source_file = b.path("src/ingest/pack.zig"), .target = target, .optimize = optimize });
     pack.addImport("quilldoc", core);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = pack })).step);

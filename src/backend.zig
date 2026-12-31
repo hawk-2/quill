@@ -9,3 +9,5 @@ pub const firestore = @import("storage/firestore.zig");
 pub const cloud_catalog = @import("storage/catalog.zig");
 pub const jobs = @import("worker/jobs.zig");
 pub const JobStore = @import("storage/jobs.zig").Jobs;
+pub const budgets = @import("storage/budgets.zig");
+pub const models = @import("extraction/models.zig");

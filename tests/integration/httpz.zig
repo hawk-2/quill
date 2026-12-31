@@ -456,3 +456,7 @@ test "checkpoint verification hashes every pinned range including a short tail" 
     fixture.stale.store(true, .release);
     try std.testing.expectError(error.SourceChanged, store.verify(artifact, &scratch, 8));
 }
+
+test {
+    _ = @import("budgets.zig");
+}
