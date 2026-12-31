@@ -48,6 +48,7 @@ const Document = struct {
     remaining: usize,
     asset_budget: u64,
     scan_budget: u64,
+    stable_indexes: ?*std.crypto.hash.Blake3 = null,
     const Edge = struct { parent: q.Id, ordinal: u32 };
 
     fn chargeReference(self: *Document) !void {
@@ -176,6 +177,20 @@ const Document = struct {
                 const pair = page.at(i).?;
                 const key = try ix.Key.parse(kind, pair.key);
                 const v = pair.value;
+                // Preserve logical spans and source anchors even if physical
+                // page boundaries or chunk IDs change during repacking.
+                if (self.stable_indexes) |stable| switch (kind) {
+                    .page, .passage, .provenance => {
+                        var prefix: [10]u8 = undefined;
+                        w.put(u16, &prefix, @intFromEnum(kind));
+                        w.put(u32, prefix[2..], @intCast(pair.key.len));
+                        w.put(u32, prefix[6..], @intCast(v.len));
+                        stable.update(&prefix);
+                        stable.update(pair.key);
+                        stable.update(v);
+                    },
+                    else => {},
+                };
                 if (prev) |p| if (p.order(key) != .lt) return bad;
                 switch (kind) {
                     .node => {
@@ -354,8 +369,13 @@ pub fn structure(file: []const u8, scratch: []u8, limits: Limits) !void {
 }
 
 fn readDocument(alloc: Allocator, file: []const u8, previous: ?*const Document, limits: Limits, binding: ?Binding) !Document {
+    return readCompared(alloc, file, previous, limits, binding, null);
+}
+
+fn readCompared(alloc: Allocator, file: []const u8, previous: ?*const Document, limits: Limits, binding: ?Binding, stable: ?*std.crypto.hash.Blake3) !Document {
     const h = try w.verifyLayout(alloc, file, limits.layout);
     var doc = Document{ .header = h, .alloc = alloc, .remaining = limits.references, .asset_budget = limits.layout.decoded_bytes, .scan_budget = limits.semantic_scan_bytes };
+    doc.stable_indexes = stable;
     try doc.load(file, h, limits);
     const raw = try doc.chunk(1, 1, true);
     const item = try c.parse(raw);
@@ -411,4 +431,51 @@ pub fn bound(file: []const u8, previous: ?[]const u8, expected: Binding, scratch
     const alloc = fixed.allocator();
     var prior = if (previous) |bytes| try readDocument(alloc, bytes, null, limits, null) else null;
     _ = try readDocument(alloc, file, if (prior) |*doc| doc else null, limits, expected);
+}
+
+pub const Change = struct { node: q.Id, before: q.Hash, after: q.Hash };
+
+/// For an approval-only rebuild, a valid QuillDoc pair alone is insufficient.
+/// Bind every changed node to an approval and reject unrelated extraction drift.
+pub fn sameNodes(previous: []const u8, file: []const u8, changes: []const Change, scratch: []u8, limits: Limits) !void {
+    var fixed = std.heap.FixedBufferAllocator.init(scratch);
+    checkChanges(fixed.allocator(), previous, file, changes, limits) catch |err| switch (err) {
+        error.OutOfMemory => return error.ResourceLimit,
+        else => return err,
+    };
+}
+fn checkChanges(alloc: Allocator, previous: []const u8, file: []const u8, changes: []const Change, limits: Limits) !void {
+    var first = std.crypto.hash.Blake3.init(.{});
+    var second = std.crypto.hash.Blake3.init(.{});
+    const prior = try readCompared(alloc, previous, null, limits, null, &first);
+    const next = try readCompared(alloc, file, &prior, limits, null, &second);
+    var before_indexes: q.Hash = undefined;
+    var after_indexes: q.Hash = undefined;
+    first.final(&before_indexes);
+    second.final(&after_indexes);
+    if (!std.mem.eql(u8, &before_indexes, &after_indexes) or prior.assets.count() != next.assets.count()) return error.ReconciliationRequired;
+    var assets = prior.assets.keyIterator();
+    while (assets.next()) |digest| if (!next.assets.contains(digest.*)) return error.ReconciliationRequired;
+    if (!std.mem.eql(q.Id, prior.reading.items, next.reading.items)) return error.StructuralEdit;
+    const a = try s.Fields.parse(try c.parse(prior.chunks.get(1).?.payload), 0x7ffe);
+    const b = try s.Fields.parse(try c.parse(next.chunks.get(1).?.payload), 0x7ffe);
+    for ([_]usize{ 3, 4, 5, 6, 7, 9, 10, 13, 14 }) |key| {
+        const left = a.slots[key].?;
+        const right = b.slots[key].?;
+        if (left.n != right.n or !std.mem.eql(u8, left.body, right.body)) return error.SourceChanged;
+    }
+    var changed: usize = 0;
+    for (prior.reading.items) |id| {
+        const old = prior.nodes.get(id).?.record;
+        const new = next.nodes.get(id).?.record;
+        const before = old.contentHash();
+        const after = new.contentHash();
+        if (std.mem.eql(u8, &before, &after)) continue;
+        if (changed >= changes.len) return error.ReconciliationRequired;
+        const change = changes[changed];
+        if (!std.mem.eql(u8, &id, &change.node) or !std.mem.eql(u8, &before, &change.before) or !std.mem.eql(u8, &after, &change.after)) return error.ReconciliationRequired;
+        if (old.kind != new.kind or !std.mem.eql(u8, old.children.body, new.children.body)) return error.StructuralEdit;
+        changed += 1;
+    }
+    if (changed != changes.len) return error.ReconciliationRequired;
 }

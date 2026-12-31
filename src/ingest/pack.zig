@@ -1,4 +1,4 @@
-//! Initial immutable revisions. Input records are in preorder, with persistent
+//! Immutable revisions. Input records are in preorder, with persistent
 //! IDs already assigned. All temporary storage uses the caller's allocator.
 const std = @import("std");
 const q = @import("quilldoc");
@@ -228,16 +228,36 @@ const Builder = struct {
 
 pub fn initial(w: *q.writer.Writer, metadata: q.writer.Metadata, inputs: []const Input, scratch: []u8, limits: q.validate.Limits) ![]const u8 {
     if (metadata.previous != null or metadata.maps.len != 0 or inputs.len == 0) return error.InvalidFormat;
+    return build(w, metadata, inputs, &.{}, scratch, limits);
+}
+
+/// An approved correction preserves logical node IDs. Emit explicit identity
+/// replacements for changed records so context-based reanchoring can run.
+pub fn corrected(w: *q.writer.Writer, metadata: q.writer.Metadata, inputs: []const Input, previous: []const u8, changes: []const q.validate.Change, scratch: []u8, limits: q.validate.Limits) ![]const u8 {
+    if (metadata.previous == null or metadata.maps.len != 0 or inputs.len == 0 or changes.len == 0 or changes.len > inputs.len) return error.InvalidFormat;
+    const result = try build(w, metadata, inputs, changes, scratch, limits);
+    try q.validate.sameNodes(previous, result, changes, scratch, limits);
+    return result;
+}
+
+// Each canonical identity mapping occupies 41 bytes or less.
+const map_capacity = 24000;
+
+fn build(w: *q.writer.Writer, metadata: q.writer.Metadata, inputs: []const Input, changes: []const q.validate.Change, scratch: []u8, limits: q.validate.Limits) ![]const u8 {
     if (inputs.len > limits.nodes) return error.ResourceLimit;
     var arena = std.heap.ArenaAllocator.init(w.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var b = Builder{ .a = a };
     var m = metadata;
+    const map_ids = try a.alloc(u32, try std.math.divCeil(usize, changes.len, map_capacity));
+    for (map_ids, 10..) |*id, i| id.* = @intCast(i);
+    m.maps = map_ids;
+    const first_semantic: u32 = @intCast(10 + map_ids.len);
     m.indexes = .{ 2, 3, 4, 5, 6, 7, 8, 9 };
     try q.writer.manifest(w, m);
     const ends = try a.alloc(u32, limits.run_depth);
-    var chunk: u32 = 10;
+    var chunk: u32 = first_semantic;
     var used: usize = 0;
     var breaks: std.ArrayList(usize) = .empty;
     for (inputs, 0..) |input, i| {
@@ -265,8 +285,17 @@ pub fn initial(w: *q.writer.Writer, metadata: q.writer.Metadata, inputs: []const
     if (next - 1 > limits.layout.entries or next - 1 > w.directory.len / 64) return error.ResourceLimit;
     const buf = try a.alloc(u8, @max(capacity, 1 << 20));
     for (&b.indexes, 1..) |*index, k| try w.append(@intCast(k + 1), .index_root, .raw, try ix.writeRoot(buf, @enumFromInt(k), index.pages.items));
+    if (changes.len > 0) {
+        const mappings = try a.alloc(q.writer.Mapping, @min(changes.len, map_capacity));
+        for (map_ids, 0..) |id, i| {
+            const remaining = changes[i * map_capacity ..];
+            const batch = remaining[0..@min(remaining.len, map_capacity)];
+            for (batch, mappings[0..batch.len]) |*change, *mapping| mapping.* = .{ .old = change.node, .replacements = @as(*const [1]q.Id, @ptrCast(&change.node)), .kind = .replaced };
+            try w.append(id, .revision, .raw, try q.writer.revisionMap(buf, mappings[0..batch.len]));
+        }
+    }
     var start: usize = 0;
-    for (breaks.items, 10..) |end, id| {
+    for (breaks.items, first_semantic..) |end, id| {
         used = 0;
         for (inputs[start..end]) |input| {
             @memcpy(buf[used..][0..input.record.len], input.record);
@@ -279,7 +308,7 @@ pub fn initial(w: *q.writer.Writer, metadata: q.writer.Metadata, inputs: []const
     const pairs = try a.alloc(ix.Pair, 4096);
     for (&b.indexes, 1..) |*index, k| try index.write(w, @enumFromInt(k), buf, pairs);
     _ = arena.reset(.free_all);
-    return w.finish(scratch, limits);
+    return if (changes.len == 0) w.finish(scratch, limits) else w.finishLayout();
 }
 
 test "persisted identities produce byte-identical indexed revisions" {

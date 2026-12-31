@@ -1167,3 +1167,87 @@ test "approved corrections survive retries and require reconciliation after dive
     try expectMethod(address, "PUT", path, auth, body, 204, "no-store");
     try expectRequest(address, path ++ "/approve", auth, "", 403, "Forbidden");
 }
+
+test "approved replacements rebuild deterministic immutable revisions with fresh indexes" {
+    const q = @import("quilldoc");
+    const rebuild = backend.rebuild;
+    const pack = rebuild.pack;
+    const c = backend.corrections;
+    const t = std.testing;
+    const a = t.allocator;
+    const ids = comptime blk: {
+        var values: [10]q.Id = undefined;
+        for (&values, 0..) |*id, i| id.* = .{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, i + 1 };
+        break :blk values;
+    };
+    const metadata = q.writer.Metadata{ .root = ids[2], .title = "Arithmetic", .authors = &.{}, .edition = "1", .language = "en", .rights = "Synthetic", .indexes = undefined, .sources = &.{.{ .id = 1, .digest = q.hash("source"), .media_type = "application/pdf", .label = "Math", .uri = null }} };
+    var root: [128]u8 = undefined;
+    var problem: [128]u8 = undefined;
+    var other: [128]u8 = undefined;
+    var patch: [128]u8 = undefined;
+    var patch2: [128]u8 = undefined;
+    const inputs = [_]pack.Input{
+        .{ .record = try pack.record(a, &root, ids[2], .document, &.{ ids[3], ids[4] }, "", &.{}) },
+        .{ .record = try q.schema.writeRecord(&problem, ids[3], .problem, "\xa4\x01\x80\x02\x63Add\x03\x61" ++ "7" ++ "\x10\x80", &.{}), .scopes = &.{ids[2]}, .anchors = &.{.{ .page = .{ .source = 1, .ordinal = 3 } }} },
+        .{ .record = try pack.record(a, &other, ids[4], .paragraph, &.{}, "See page 1", &.{}), .passage = "chapter/note" },
+    };
+    defer a.free(inputs[0].record);
+    defer a.free(inputs[2].record);
+    const replacements = [_][]const u8{
+        try q.schema.writeRecord(&patch, ids[3], .problem, "\xa4\x01\x80\x02\x68Subtract\x03\x61" ++ "8" ++ "\x10\x80", &.{}),
+        try pack.record(a, &patch2, ids[4], .paragraph, &.{}, "See page 2", &.{}),
+    };
+    var dir: [4096]u8 = undefined;
+    defer a.free(replacements[1]);
+    var original: [8192]u8 = undefined;
+    var output: [8192]u8 = undefined;
+    var retry: [8192]u8 = undefined;
+    const scratch = try a.alloc(u8, 8 << 20);
+    defer a.free(scratch);
+    var writer = q.writer.Writer{ .allocator = a, .document = ids[0], .revision = ids[1], .output = &original, .directory = &dir };
+    const previous = try pack.initial(&writer, metadata, &inputs, scratch, .{});
+    const saved = q.hash(previous);
+    var decisions: [2]c.Approval = undefined;
+    for (&decisions, 0..) |*approval, i| {
+        const base = try q.schema.Record.parse(inputs[1 + i].record, &.{});
+        approval.* = .{ .reviewer = q.hash("reviewer"), .reviewed_ms = 2, .proposal = .{ .id = ids[5 + i], .document = ids[0], .revision = ids[1], .author = q.hash("author"), .subject = ids[7], .node = base.id, .before = base.contentHash(), .submitted_ms = 1, .reason = "Source check", .replacement = replacements[i] } };
+    }
+    const draft = q.writer.Writer{ .allocator = a, .document = ids[0], .revision = ids[8], .output = &output, .directory = &dir };
+    writer = draft;
+    const bytes = try rebuild.corrected(&writer, metadata, &inputs, previous, &decisions, scratch, .{});
+    try t.expectEqual(saved, q.hash(previous));
+    try q.validate.bound(bytes, previous, .{ .document = ids[0], .revision = ids[8], .source = q.hash("source") }, scratch, .{});
+    writer = draft;
+    writer.output = &retry;
+    try t.expectEqualSlices(u8, bytes, try rebuild.corrected(&writer, metadata, &inputs, previous, &.{ decisions[1], decisions[0] }, scratch, .{}));
+    var reader = try q.reader.Reader.open(a, q.reader.Source.bytes(bytes), .{}, &.{});
+    defer reader.deinit();
+    const memory = try a.alloc(u8, 1 << 20);
+    defer a.free(memory);
+    var query = try q.query.Query.init(&reader, memory, scratch, .{});
+    try t.expectEqual(0, (try query.problems(ids[2], "7")).len);
+    try t.expectEqualStrings("Subtract", (try query.problems(ids[2], "8"))[0].text);
+    try t.expectEqualStrings("See page 2", (try query.passage("chapter/note"))[0].text());
+    try t.expectEqual(@as(?u32, 3), try query.sourceOrdinal(ids[3], q.hash("source")));
+    const mapping = (try query.mapping(ids[1], ids[3])).?;
+    try t.expectEqual(.replaced, mapping.kind);
+    var targets = mapping.replacements.children();
+    try t.expectEqualSlices(u8, &ids[3], (try targets.next()).body);
+    try t.expect(try query.mapping(ids[1], ids[2]) == null);
+    writer = draft;
+    writer.output = &retry;
+    try t.expectError(error.Conflict, rebuild.corrected(&writer, metadata, &inputs, previous, &.{ decisions[0], decisions[0] }, scratch, .{}));
+    var drift = inputs;
+    drift[2].record = replacements[1];
+    try t.expectError(error.ReconciliationRequired, rebuild.corrected(&writer, metadata, &drift, previous, decisions[0..1], scratch, .{}));
+    writer = draft;
+    writer.output = &retry;
+    drift = inputs;
+    drift[1].anchors = &.{.{ .page = .{ .source = 1, .ordinal = 4 } }};
+    try t.expectError(error.ReconciliationRequired, rebuild.corrected(&writer, metadata, &drift, previous, &decisions, scratch, .{}));
+    writer = draft;
+    writer.output = &retry;
+    var changed_metadata = metadata;
+    changed_metadata.rights = "different";
+    try t.expectError(error.SourceChanged, rebuild.corrected(&writer, changed_metadata, &inputs, previous, &decisions, scratch, .{}));
+}

@@ -23,3 +23,4 @@ pub const annotations = @import("collaboration/annotations.zig");
 pub const Annotations = @import("storage/annotations.zig").Annotations;
 pub const corrections = @import("collaboration/corrections.zig");
 pub const Corrections = @import("storage/corrections.zig").Corrections;
+pub const rebuild = @import("collaboration/rebuild.zig");

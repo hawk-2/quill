@@ -64,6 +64,7 @@ pub fn build(b: *std.Build) void {
     integration.addImport("httpz", httpz);
     const backend = b.createModule(.{ .root_source_file = b.path("src/backend.zig"), .target = target, .optimize = optimize });
     backend.addImport("quilldoc", core);
+    backend.addImport("pack", pack);
     backend.addImport("httpz", httpz);
     integration.addImport("backend", backend);
     integration.addImport("quilldoc", core);
