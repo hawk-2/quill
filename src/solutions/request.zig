@@ -1,0 +1,51 @@
+//! Trusted scheduler input. Resolve content and dependencies from the pinned
+//! publication, never from a client-supplied set of hashes or private notes.
+const std = @import("std");
+const q = @import("quilldoc");
+const jobs = @import("../worker/jobs.zig");
+
+pub const Scope = union(enum) {
+    private: q.Hash,
+    class: q.Id,
+    hunter,
+};
+pub const Reference = struct { node: q.Id, content: q.Hash };
+
+pub const Request = struct {
+    document: q.Id,
+    revision: q.Id,
+    problem: Reference,
+    /// Canonical reading order, including shared instructions and figures.
+    dependencies: []const Reference,
+    policy: q.Hash,
+    scope: Scope,
+
+    pub fn input(self: Request) !jobs.Input {
+        if (!q.validId(self.document) or !q.validId(self.revision) or !q.validId(self.problem.node) or
+            std.mem.allEqual(u8, &self.problem.content, 0) or std.mem.allEqual(u8, &self.policy, 0) or self.dependencies.len > 128) return error.InvalidProblem;
+        var hash = std.crypto.hash.Blake3.init(.{});
+        hash.update("quill-solution-v1");
+        hash.update(&self.problem.node);
+        hash.update(@tagName(self.scope));
+        switch (self.scope) {
+            .private => |owner| {
+                if (std.mem.allEqual(u8, &owner, 0)) return error.InvalidScope;
+                hash.update(&owner);
+            },
+            .class => |id| {
+                if (!q.validId(id)) return error.InvalidScope;
+                hash.update(&id);
+            },
+            .hunter => {},
+        }
+        for (self.dependencies, 0..) |dep, i| {
+            if (!q.validId(dep.node) or std.mem.allEqual(u8, &dep.content, 0) or std.mem.eql(u8, &dep.node, &self.problem.node)) return error.InvalidDependency;
+            for (self.dependencies[0..i]) |prior| if (std.mem.eql(u8, &dep.node, &prior.node)) return error.InvalidDependency;
+            hash.update(&dep.node);
+            hash.update(&dep.content);
+        }
+        var region: q.Hash = undefined;
+        hash.final(&region);
+        return .{ .document = self.document, .revision = self.revision, .source = self.problem.content, .configuration = self.policy, .region = region, .stage = .solution, .parser_versions = "quilldoc-v1", .schema_version = 1, .model_policy = "solution-v1" };
+    }
+};

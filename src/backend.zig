@@ -12,3 +12,4 @@ pub const JobStore = @import("storage/jobs.zig").Jobs;
 pub const budgets = @import("storage/budgets.zig");
 pub const models = @import("extraction/models.zig");
 pub const vertex = @import("extraction/vertex.zig");
+pub const solutions = @import("solutions/request.zig");

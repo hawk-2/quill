@@ -262,6 +262,7 @@ const FirestoreFixture = struct {
     const fs = backend.firestore;
     candidate: backend.catalog.Publication,
     revoked: bool = false,
+    in_class: bool = false,
     withdrawn: bool = false,
     active: bool = false,
     aborted: usize = 0,
@@ -314,6 +315,7 @@ const FirestoreFixture = struct {
             const input = try std.json.Stringify.valueAlloc(a, self.definition.?, .{});
             return reply(a, name, .{ .approved = fs.flag(!self.withdrawn), .input = fs.text(input), .max_attempts = try fs.Integer.from(a, 2) });
         }
+        if (std.mem.startsWith(u8, op, "/class_memberships/")) return reply(a, name, .{ .state = fs.text(if (self.in_class) "approved" else "revoked") });
         if (std.mem.startsWith(u8, op, "/memberships/")) {
             return reply(a, name, .{ .state = fs.text(if (self.revoked) "revoked" else "approved"), .operator = fs.flag(true) });
         }
@@ -459,4 +461,61 @@ test "checkpoint verification hashes every pinned range including a short tail" 
 
 test {
     _ = @import("budgets.zig");
+}
+
+test "solution request identity and Firestore coalescing respect scope, dependencies and withdrawals" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fixture = Fixture{};
+    const doc = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    const candidate = (try Fixture.current(&fixture, a, "member", doc)).?;
+    var node = doc;
+    node[15] = 3;
+    var dep = node;
+    dep[15] = 4;
+    var refs = [_]backend.solutions.Reference{.{ .node = dep, .content = .{6} ** 32 }};
+    var request = backend.solutions.Request{ .document = doc, .revision = candidate.revision, .problem = .{ .node = node, .content = .{5} ** 32 }, .dependencies = &refs, .policy = .{7} ** 32, .scope = .hunter };
+    const input = try request.input();
+    const key = try input.key();
+    var mock = FirestoreFixture{ .candidate = candidate, .definition = input, .active = true };
+    const store = backend.JobStore{ .objects = .{ .context = &fixture, .read = Fixture.read }, .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = FirestoreFixture.send } } };
+    try t.expectEqual(.queued, std.meta.activeTag(try store.solution(a, "member", request)));
+    try t.expectEqual(.queued, (try store.solution(a, "peer", request)).pending);
+    try t.expectEqual(1, mock.commits);
+    const job = try store.transition(a, key, .{ .claim = .{ .worker = doc, .seconds = 60 } });
+    var receipt = candidate.artifact;
+    std.crypto.hash.Blake3.hash("abcdefgh", &receipt.digest, .{});
+    _ = try store.transition(a, key, .{ .complete = .{ .lease = job.lease.?, .receipt = receipt } });
+    try t.expectEqualSlices(u8, &receipt.digest, &(try store.solution(a, "peer", request)).candidate.digest);
+    try t.expectEqual(3, mock.commits);
+    mock.withdrawn = true;
+    try t.expectError(error.NotFound, store.solution(a, "peer", request));
+    mock.withdrawn = false;
+    mock.revoked = true;
+    try t.expectError(error.Forbidden, store.solution(a, "peer", request));
+    mock.revoked = false;
+    request.revision = node;
+    try t.expectError(error.SourceChanged, store.solution(a, "peer", request));
+    request.revision = candidate.revision;
+    refs[0].content[0] += 1;
+    try t.expect(!std.meta.eql(key, try (try request.input()).key()));
+    refs[0].content[0] -= 1;
+    request.policy[0] += 1;
+    try t.expect(!std.meta.eql(key, try (try request.input()).key()));
+    request.policy[0] -= 1;
+    var owner: [32]u8 = undefined;
+    std.crypto.hash.Blake3.hash("member", &owner, .{});
+    request.scope = .{ .private = owner };
+    try t.expect(!std.meta.eql(key, try (try request.input()).key()));
+    try t.expectError(error.Forbidden, store.solution(a, "peer", request));
+    request.scope = .{ .class = dep };
+    try t.expectError(error.Forbidden, store.solution(a, "member", request));
+    mock.in_class = true;
+    mock.definition = try request.input();
+    mock.job = null;
+    try t.expectEqual(.queued, std.meta.activeTag(try store.solution(a, "member", request)));
+    mock.in_class = false;
+    try t.expectError(error.Forbidden, store.solution(a, "member", request));
 }

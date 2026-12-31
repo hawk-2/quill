@@ -40,6 +40,44 @@ pub const Jobs = struct {
         try tx.commit(.{.{ .update = .{ .name = name, .fields = fields } }});
     }
 
+    pub const Result = union(enum) {
+        queued,
+        pending: jobs.State,
+        candidate: @import("../catalog/publication.zig").Artifact,
+    };
+
+    /// An approved definition grants generation for this exact stage key.
+    /// A conflicting transaction must retry from the membership check.
+    pub fn solution(self: Jobs, a: Allocator, uid: []const u8, request: @import("../solutions/request.zig").Request) !Result {
+        if (uid.len == 0 or uid.len > 128) return error.Forbidden;
+        const input = try request.input();
+        const key = try input.key();
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const member_key = catalog.memberKey(uid);
+        try approved(tx, "memberships", &member_key);
+        switch (request.scope) {
+            .private => |owner| if (!std.mem.eql(u8, &owner, &q.hash(uid))) return error.Forbidden,
+            .class => |id| try approved(tx, "class_memberships", try std.fmt.allocPrint(a, "{s}_{s}", .{ std.fmt.bytesToHex(id, .lower), member_key })),
+            .hunter => {},
+        }
+        _ = try catalog.active(tx, input.document, input.revision);
+        const d = try definition(tx, key);
+        if (try load(tx, key)) |existing| {
+            if (existing.state != .completed) return .{ .pending = existing.state };
+            const receipt = existing.receipt orelse return error.InvalidArtifact;
+            try receipt.check();
+            return .{ .candidate = receipt };
+        }
+        _ = try enqueue(&tx, key, d);
+        return .queued;
+    }
+
+    fn approved(tx: fs.Transaction, collection: []const u8, key: []const u8) !void {
+        const record = (try tx.get(catalog.Member, collection, key)) orelse return error.Forbidden;
+        const member = try record.fields.decode();
+        if (member.state != .approved or (member.expires_at != null and member.expires_at.? <= std.time.timestamp())) return error.Forbidden;
+    }
     fn perform(ctx: *anyopaque, a: Allocator, uid: []const u8, key: q.Hash, action: jobs.Action) !jobs.Job {
         const self: *Jobs = @ptrCast(@alignCast(ctx));
         var tx = try self.db.begin(a);
@@ -57,12 +95,17 @@ pub const Jobs = struct {
         }
         if (action != .enqueue) return error.NotFound;
         const d = try definition(tx, key);
+        return enqueue(&tx, key, d);
+    }
+
+    fn enqueue(tx: *fs.Transaction, key: q.Hash, d: Definition) !jobs.Job {
+        const a = tx.arena;
         const input = try std.json.parseFromSliceLeaky(jobs.Input, a, d.input.stringValue, .{});
         if (!std.mem.eql(u8, &key, &try input.key())) return error.InvalidJob;
         const attempts = try d.max_attempts.as(u16);
         if (attempts == 0) return error.InvalidJob;
         const job = jobs.Job{ .input = input, .max_attempts = attempts };
-        try save(&tx, key, job);
+        try save(tx, key, job);
         return job;
     }
 

@@ -64,6 +64,14 @@ fn generationKey(a: Allocator, document: q.Id, target: Pointer) ![]const u8 {
     return std.fmt.allocPrint(a, "{s}_{s}_{s}", .{ std.fmt.bytesToHex(document, .lower), target.revision.stringValue, target.search.stringValue });
 }
 
+pub fn active(tx: fs.Transaction, document: q.Id, revision: q.Id) !catalog.Publication {
+    const pointer = (try tx.get(Pointer, "documents", &std.fmt.bytesToHex(document, .lower))) orelse return error.NotFound;
+    if (!std.mem.eql(u8, pointer.fields.revision.stringValue, &std.fmt.bytesToHex(revision, .lower))) return error.SourceChanged;
+    const key = try generationKey(tx.arena, document, pointer.fields);
+    const generation = (try tx.get(Generation, "publication_generations", key)) orelse return error.InvalidArtifact;
+    return generation.fields.decode(tx.arena, document, pointer.fields);
+}
+
 pub const Publications = struct {
     allocator: Allocator,
     db: fs.Firestore,
