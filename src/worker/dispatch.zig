@@ -33,6 +33,23 @@ fn reconcile(allocator: std.mem.Allocator, store: backend.JobStore, queue: backe
     var duplicate: usize = 0;
     var skipped: usize = 0;
     var failed: usize = 0;
+    var recovered: usize = 0;
+    {
+        var scan = std.heap.ArenaAllocator.init(allocator);
+        defer scan.deinit();
+        const expired = try store.expired(scan.allocator(), std.time.timestamp());
+        for (expired) |key| {
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            defer arena.deinit();
+            const changed = store.recover(arena.allocator(), key) catch |err| {
+                if (err == error.Throttled) return err;
+                failed += 1;
+                std.debug.print("{{\"event\":\"recovery_error\",\"category\":\"{s}\"}}\n", .{@errorName(err)});
+                continue;
+            };
+            if (changed) recovered += 1;
+        }
+    }
     const page_size = 32;
     for (0..max_pages) |_| {
         var page = std.heap.ArenaAllocator.init(allocator);
@@ -65,7 +82,7 @@ fn reconcile(allocator: std.mem.Allocator, store: backend.JobStore, queue: backe
     }
     var buf: [256]u8 = undefined;
     var stream = std.fs.File.stdout().writer(&buf);
-    try std.json.Stringify.value(.{ .created = created, .duplicate = duplicate, .skipped = skipped, .failed = failed, .after = if (after) |key| @as(?[]const u8, &std.fmt.bytesToHex(key, .lower)) else null }, .{}, &stream.interface);
+    try std.json.Stringify.value(.{ .recovered = recovered, .created = created, .duplicate = duplicate, .skipped = skipped, .failed = failed, .after = if (after) |key| @as(?[]const u8, &std.fmt.bytesToHex(key, .lower)) else null }, .{}, &stream.interface);
     try stream.interface.writeByte('\n');
     try stream.interface.flush();
     if (failed != 0) return error.DispatchIncomplete;

@@ -70,6 +70,21 @@ pub const Job = struct {
         if (seconds == 0 or seconds > 3600) return error.InvalidLease;
         return std.math.add(i64, now, seconds);
     }
+    /// A queue consumer may have disappeared after it claimed the task.
+    /// Recovery never itself claims work or replays uncertain inference.
+    pub fn expire(self: *Job, now: i64) !bool {
+        if (self.state != .running) return false;
+        const lease = self.lease orelse return error.InvalidJob;
+        if (lease.expires > now) return false;
+        const inference = self.input.stage == .extract or self.input.stage == .solution;
+        self.lease = null;
+        self.failure = if (inference) .unknown_outcome else .transient;
+        self.dispatch_pending = !inference and self.attempts < self.max_attempts;
+        self.state = if (self.dispatch_pending) .retryable_failure else .blocked;
+        self.retry_at = 0;
+        return true;
+    }
+
     pub fn apply(self: *Job, cmd: Command, now: i64) !void {
         switch (cmd) {
             .claim => |request| {
@@ -78,16 +93,8 @@ pub const Job = struct {
                     .queued => {},
                     .retryable_failure => if (now < self.retry_at) return error.RetryLater,
                     .running => {
-                        const current = self.lease orelse return error.InvalidJob;
-                        if (current.expires > now) return error.Busy;
-                        // Model stages need explicit outcome reconciliation before redispatch.
-                        if (self.input.stage == .extract or self.input.stage == .solution) {
-                            self.state = .blocked;
-                            self.failure = .unknown_outcome;
-                            self.lease = null;
-                            self.dispatch_pending = false;
-                            return;
-                        }
+                        if (!try self.expire(now)) return error.Busy;
+                        if (!self.dispatch_pending) return;
                     },
                     else => return error.Conflict,
                 }

@@ -164,6 +164,70 @@ pub const Jobs = struct {
         return job;
     }
 
+    fn stageKey(self: Jobs, a: Allocator, name: []const u8) !q.Hash {
+        if (name.len < 64) return error.InvalidResponse;
+        var key: q.Hash = undefined;
+        _ = std.fmt.hexToBytes(&key, name[name.len - 64 ..]) catch return error.InvalidResponse;
+        const canonical = try self.db.name(a, "region_jobs", &std.fmt.bytesToHex(key, .lower));
+        if (!std.mem.eql(u8, canonical, name)) return error.InvalidResponse;
+        return key;
+    }
+
+    /// Read one bounded page, oldest expiry first. Successfully recovered
+    /// records leave this query, so the next pass advances without a cursor.
+    pub fn expired(self: Jobs, a: Allocator, now: i64) ![]const q.Hash {
+        if (now <= 0) return error.InvalidDeadline;
+        const field = .{ .fieldPath = "lease_expires" };
+        const query = .{
+            .select = .{ .fields = .{.{ .fieldPath = "__name__" }} },
+            .from = .{.{ .collectionId = "region_jobs" }},
+            .where = .{ .compositeFilter = .{ .op = "AND", .filters = .{
+                .{ .fieldFilter = .{ .field = field, .op = "GREATER_THAN", .value = try fs.Integer.from(a, 0) } },
+                .{ .fieldFilter = .{ .field = field, .op = "LESS_THAN_OR_EQUAL", .value = try fs.Integer.from(a, now) } },
+            } } },
+            .orderBy = .{.{ .field = field, .direction = "ASCENDING" }},
+            .limit = 32,
+        };
+        const bytes = try self.db.runQuery(a, query);
+        const rows = try std.json.parseFromSliceLeaky([]const QueryRow, a, bytes, .{ .ignore_unknown_fields = true });
+        if (rows.len > 33) return error.InvalidResponse;
+        const keys = try a.alloc(q.Hash, rows.len);
+        var used: usize = 0;
+        for (rows) |row| {
+            const doc = row.document orelse {
+                if (row.readTime == null) return error.InvalidResponse;
+                continue;
+            };
+            if (used == 32) return error.InvalidResponse;
+            keys[used] = try self.stageKey(a, doc.name);
+            used += 1;
+        }
+        return keys[0..used];
+    }
+
+    pub fn recover(self: Jobs, a: Allocator, key: q.Hash) !bool {
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        var job = try load(tx, key) orelse return false;
+        if (!try job.expire(std.time.timestamp())) return false;
+        if (job.dispatch_pending) {
+            _ = approvedInput(tx, key) catch |err| switch (err) {
+                error.NotFound, error.Forbidden => {
+                    job.state = .blocked;
+                    job.failure = .permission;
+                    job.dispatch_pending = false;
+                    try save(&tx, key, job);
+                    return true;
+                },
+                else => return err,
+            };
+        }
+        try save(&tx, key, job);
+        return true;
+    }
+
+    const QueryRow = struct { document: ?struct { name: []const u8 } = null, readTime: ?[]const u8 = null };
+
     /// Query only keys. A later dispatch rechecks the full record and approval.
     /// Resume after the last returned key, even when that job has since run.
     pub fn pending(self: Jobs, a: Allocator, after: ?q.Hash, limit: u8) ![]const q.Hash {
@@ -181,8 +245,7 @@ pub const Jobs = struct {
             .limit = limit,
         };
         const bytes = try self.db.runQuery(a, query);
-        const Row = struct { document: ?struct { name: []const u8 } = null, readTime: ?[]const u8 = null };
-        const rows = try std.json.parseFromSliceLeaky([]const Row, a, bytes, .{ .ignore_unknown_fields = true });
+        const rows = try std.json.parseFromSliceLeaky([]const QueryRow, a, bytes, .{ .ignore_unknown_fields = true });
         if (rows.len > limit + 1) return error.InvalidResponse;
         const keys = try a.alloc(q.Hash, limit);
         var used: usize = 0;
@@ -192,11 +255,8 @@ pub const Jobs = struct {
                 if (row.readTime == null) return error.InvalidResponse;
                 continue;
             };
-            if (used == limit or doc.name.len < 64) return error.InvalidResponse;
-            const suffix = doc.name[doc.name.len - 64 ..];
-            _ = std.fmt.hexToBytes(&keys[used], suffix) catch return error.InvalidResponse;
-            const canonical = try self.db.name(a, collection, &std.fmt.bytesToHex(keys[used], .lower));
-            if (!std.mem.eql(u8, canonical, doc.name)) return error.InvalidResponse;
+            if (used == limit) return error.InvalidResponse;
+            keys[used] = try self.stageKey(a, doc.name);
             if (last) |prior| if (std.mem.order(u8, &prior, &keys[used]) != .lt) return error.InvalidResponse;
             last = keys[used];
             used += 1;

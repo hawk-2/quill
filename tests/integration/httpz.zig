@@ -278,6 +278,16 @@ const FirestoreFixture = struct {
         const prefix = "/v1/projects/quill/databases/(default)/documents";
         try std.testing.expect(std.mem.startsWith(u8, r.path, prefix));
         const op = r.path[prefix.len..];
+        if (std.mem.eql(u8, op, ":runQuery")) {
+            const query = (try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{})).object.get("structuredQuery").?.object;
+            const filters = query.get("where").?.object.get("compositeFilter").?.object.get("filters").?.array.items;
+            try std.testing.expectEqual(2, filters.len);
+            try std.testing.expectEqualStrings("lease_expires", filters[0].object.get("fieldFilter").?.object.get("field").?.object.get("fieldPath").?.string);
+            try std.testing.expectEqualStrings("0", filters[0].object.get("fieldFilter").?.object.get("value").?.object.get("integerValue").?.string);
+            try std.testing.expectEqualStrings("LESS_THAN_OR_EQUAL", filters[1].object.get("fieldFilter").?.object.get("op").?.string);
+            const name = try std.fmt.allocPrint(a, "{s}/region_jobs/{s}", .{ prefix[4..], std.fmt.bytesToHex(try self.definition.?.key(), .lower) });
+            return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, .{.{ .document = .{ .name = name } }}, .{}) };
+        }
         if (std.mem.eql(u8, op, ":beginTransaction")) {
             try std.testing.expectEqualStrings("{\"options\":{\"readWrite\":{}}}", r.body.?);
             return .{ .status = 200, .body = "{\"transaction\":\"a+/=\"}" };
@@ -782,4 +792,40 @@ test "dispatch scan paginates by document name and rejects stale or foreign curs
     mock.resumed = false;
     mock.foreign = true;
     try t.expectError(error.InvalidResponse, store.pending(a, null, 1));
+}
+
+test "expired lease scan rechecks renewals, withdrawal, retry limits and unknown usage" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fixture = Fixture{};
+    const doc = [_]u8{ 1, 0x90, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1 };
+    const candidate = (try Fixture.current(&fixture, a, "operator", doc)).?;
+    for ([_]backend.jobs.Stage{ .validate, .extract, .solution, .preprocess, .index }, 0..) |stage, i| {
+        const input = backend.jobs.Input{ .document = doc, .revision = candidate.revision, .source = .{1} ** 32, .configuration = .{2} ** 32, .region = .{3} ** 32, .stage = stage, .parser_versions = "fixture", .schema_version = 1, .model_policy = "test" };
+        var mock = FirestoreFixture{ .candidate = candidate, .definition = input, .withdrawn = stage == .index };
+        const store = backend.JobStore{ .objects = .{ .context = &fixture, .read = Fixture.read }, .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = FirestoreFixture.send } } };
+        var job = backend.jobs.Job{ .input = input, .max_attempts = if (i == 3) 1 else 2 };
+        const now = std.time.timestamp();
+        try job.apply(.{ .claim = .{ .worker = doc, .seconds = 60 } }, now);
+        const keys = try store.expired(a, now);
+        try t.expectEqual(1, keys.len);
+        mock.job = try std.json.Stringify.valueAlloc(a, job, .{});
+        try t.expect(!try store.recover(a, keys[0]));
+        job.lease.?.expires = now - 1;
+        mock.job = try std.json.Stringify.valueAlloc(a, job, .{});
+        try t.expect(try store.recover(a, keys[0]));
+        try t.expect(!try store.recover(a, keys[0]));
+        const recovered = try std.json.parseFromSliceLeaky(backend.jobs.Job, a, mock.job.?, .{});
+        try t.expectEqual(1, mock.commits);
+        try t.expectEqual(stage == .validate, recovered.dispatch_pending);
+        try t.expect(recovered.lease == null);
+        switch (stage) {
+            .extract, .solution => try t.expectEqual(.unknown_outcome, recovered.failure.?),
+            .index => try t.expectEqual(.permission, recovered.failure.?),
+            .preprocess => try t.expectEqual(.blocked, recovered.state),
+            else => try t.expectEqual(.retryable_failure, recovered.state),
+        }
+    }
 }

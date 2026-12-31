@@ -75,7 +75,7 @@ For a solution stage the trusted definition also stores solution_request as JSON
 
 ## Cloud Tasks reconciliation
 
-Build with `zig build dispatch`. The resulting quill-dispatch binary is an internal Cloud Run job. Running it with real credentials can create billable tasks. It is separate from local development and requires an attached service account with Firestore read and Cloud Tasks enqueue permissions and permission to act as the task invoker. The worker must be private and enforce invoker authentication before processing the body. Never configure a public endpoint.
+Build with `zig build dispatch`. The resulting quill-dispatch binary is an internal Cloud Run job. Running it with real credentials can create billable tasks. It is separate from local development and requires an attached service account with Firestore read, region job update and Cloud Tasks enqueue permissions and permission to act as the task invoker. The worker must be private and enforce invoker authentication before processing the body. Never configure a public endpoint.
 
 | Setting | Purpose |
 |---|---|
@@ -87,6 +87,8 @@ Build with `zig build dispatch`. The resulting quill-dispatch binary is an inter
 | QUILL_DISPATCH_PAGES | Required limit of 1 to 32 pages per pass, 32 keys per page |
 | QUILL_DISPATCH_AFTER | Optional last processed stage key from a previous pass |
 
-Pass the returned after value to resume a scan. A null cursor completes a pass. Begin another pass from the start to pick up newly pending records. The process reports created, duplicate, skipped and failed counts. A failed pass needs another scan. A quota error stops the pass. No transaction stays open while a task is submitted.
+Pass the returned after value to resume a scan. A null cursor completes a pass. Begin another pass from the start to pick up newly pending records. The process reports recovered, created, duplicate, skipped and failed counts. A failed pass needs another scan. A quota error stops the pass. No transaction stays open while a task is submitted.
 
 The request body at /internal/stages is a quill.v1.StageDelivery Protobuf. It identifies the stage and expected next fence. Names are stable for one attempt. A duplicate submission can mean a recently deleted task and does not prove the worker received it. Dispatch intent stays set until the worker claims the job. A stale delivery cannot claim a later attempt. Retry deadlines are UTC timestamps derived from persisted epoch seconds. The Cloud Tasks handler and automatic scan scheduling are still pending.
+
+Each pass first checks up to 32 expired leases in expiry order. A transaction rechecks each claim so a renewal or completion between scan and recovery is respected. Deterministic work with remaining attempts and approval becomes pending. Expired extraction and solution work is blocked for usage reconciliation. Investigate persistent recovery errors promptly because a full page of invalid records can delay later recoveries.
