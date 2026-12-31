@@ -6,16 +6,19 @@ pub const Service = enum {
     identity,
     firestore,
     storage,
+    vertex,
     fn origin(self: Service) []const u8 {
         return switch (self) {
             .identity => "https://identitytoolkit.googleapis.com",
             .firestore => "https://firestore.googleapis.com",
             .storage => "https://storage.googleapis.com",
+            .vertex => unreachable,
         };
     }
 };
 pub const Request = struct {
     service: Service,
+    region: ?[]const u8 = null,
     method: std.http.Method,
     path: []const u8,
     body: ?[]const u8 = null,
@@ -51,7 +54,8 @@ pub const Client = struct {
     }
     fn send(ctx: *anyopaque, a: Allocator, req: Request) !Reply {
         const self: *Client = @ptrCast(@alignCast(ctx));
-        const uri = try std.Uri.parse(try std.mem.concat(a, u8, &.{ req.service.origin(), req.path }));
+        const origin = if (req.service == .vertex) try vertexOrigin(a, req.region orelse return error.InvalidRegion) else req.service.origin();
+        const uri = try std.Uri.parse(try std.mem.concat(a, u8, &.{ origin, req.path }));
         var headers = std.http.Client.Request.Headers{ .accept_encoding = .{ .override = "identity" } };
         if (req.service != .identity) {
             const token = try self.accessToken(self.credentials, a);
@@ -100,4 +104,11 @@ pub fn segment(a: Allocator, value: []const u8) ![]const u8 {
         if (std.ascii.isAlphanumeric(ch) or std.mem.indexOfScalar(u8, "-._~", ch) != null) try out.append(a, ch) else try out.appendSlice(a, &.{ '%', digits[ch >> 4], digits[ch & 15] });
     }
     return out.toOwnedSlice(a);
+}
+
+pub fn vertexOrigin(a: Allocator, region: []const u8) ![]const u8 {
+    if (std.mem.eql(u8, region, "global")) return "https://aiplatform.googleapis.com";
+    if (region.len < 2 or region.len > 63 or !std.ascii.isLower(region[0]) or !std.ascii.isDigit(region[region.len - 1])) return error.InvalidRegion;
+    for (region) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '-') return error.InvalidRegion;
+    return std.fmt.allocPrint(a, "https://{s}-aiplatform.googleapis.com", .{region});
 }

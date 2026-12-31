@@ -55,6 +55,7 @@ pub const Request = struct {
     ceiling: Usage,
     batch: bool = false,
     exceptional_failure: bool = false,
+    payload_hash: ?[32]u8 = null,
 };
 pub const Escalation = struct {
     enabled: bool = false,

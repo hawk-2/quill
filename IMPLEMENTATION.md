@@ -265,3 +265,9 @@ Local zig build test api local passed 66/66 tests. Synthetic transport coverage 
 ### M6 in progress — reservation authorization
 
 Budget transactions now derive the document from the fenced job and the billed member from the approved stage definition. The request must equal the registered model policy and ceiling. Membership and live worker ownership are checked in the transaction. Settlement stays possible after job expiry. Local zig build test api local passed 66/66 with additional negative assertions for revoked approval, revoked membership, wrong worker and altered ceiling. See docs/API.md for account provisioning and retry semantics. No inference was dispatched.
+
+### M6 in progress — online text solution transport
+
+Added the initial Vertex generateContent adapter for interactive full Flash text solutions. The scheduler must pin the BLAKE3 digest of the exact serialized payload in the approved request. The adapter confines the regional host to Google, bounds input and output, requires a new reservation before sending, and reconciles known usage even for incomplete answers. It requests structured steps, justifications, answer, assumptions and uncertainty with no tools. Unknown outcomes remain reserved. This path requires support for disabling thinking. The serialized byte estimate plus 256 units of overhead is provisional and requires provider calibration.
+
+Local zig build test api local passed 67/67. Synthetic HTTP and Firestore fixtures checked payload changes, endpoint selection, reservation order, one call per fence, truncated results, held unknown costs and settled known usage. No provider endpoint was contacted. No worker or public route invokes the adapter yet. Offline batches, images, embeddings, request coalescing, revision storage and quality evaluation remain open.
