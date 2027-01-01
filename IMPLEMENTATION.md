@@ -451,3 +451,7 @@ Ran bun run local with a temporary directory on ports 29183 and 29184. The proxy
 Added bounded resolution from an authorized validated revision. The resolver binds a whole problem, shared instructions, descendants including figures and one level of direct references. Record content hashes cover embedded asset IDs. Subparts require their parent problem. Direct references never recursively expand. Caller-owned storage holds at most 128 dependencies with 512 direct references scanned.
 
 The first test used the compressed fixture, which lacks the multipart figure. Switched to the dedicated exercise fixture. Local zig build test passed 24/24 steps and 82 tests including insufficient storage, parent requirements and cache invalidation for each dependency. Scheduler integration and inference remain pending.
+
+### M0 — GNU source availability
+
+Hosted run 53165986128 passed PDFium. Linux failed during preparation after four connection timeouts to ftp.gnu.org for m4. Added the kernel.org GNU mirror for m4 and GMP with the original host as fallback and a 15-second connection timeout. The archive versions and required hashes are unchanged. Both mirror downloads matched their pins. bash -n passed for both scripts. A local two-source test rejected an incorrect archive then accepted the exact pinned bytes.

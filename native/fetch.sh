@@ -6,7 +6,7 @@ fetch() {
         return 0
     fi
     for url in "$@"; do
-        if curl --retry 3 -fsSL "$url" -o "$path.part" &&
+        if curl --connect-timeout 15 --retry 3 -fsSL "$url" -o "$path.part" &&
             echo "$digest  $path.part" | sha256sum --check; then
             mv "$path.part" "$path"
             return
