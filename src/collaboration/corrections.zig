@@ -29,12 +29,17 @@ pub const Proposal = struct {
     }
 
     pub fn validateBase(self: Proposal, query: *q.query.Query, ends: []u32) !void {
+        _ = try self.checkedBase(query, ends);
+    }
+
+    pub fn checkedBase(self: Proposal, query: *q.query.Query, ends: []u32) !Record {
         const header = query.reader.header;
         if (!equal(u8, &header.document, &self.document) or !equal(u8, &header.revision, &self.revision)) return error.SourceChanged;
         const base = try query.node(self.node);
         if (!equal(u8, &base.contentHash(), &self.before)) return error.SourceChanged;
         const patch = try self.check(ends);
         if (base.kind != patch.kind or base.children.n != patch.children.n or !equal(u8, base.children.body, patch.children.body)) return error.StructuralEdit;
+        return base;
     }
 };
 
@@ -73,3 +78,53 @@ pub const Approval = struct {
         return approved;
     }
 };
+
+pub const Preview = struct { current: []const u8, proposed: []const u8 };
+
+/// Return slices around the entire encoded text item, including its length.
+const Parts = struct { prefix: []const u8, suffix: []const u8 };
+fn parts(record: Record) !?Parts {
+    switch (record.kind) {
+        .paragraph, .heading, .problem, .subproblem, .shared_instructions => {},
+        else => return null,
+    }
+    if (record.text.len > 8192) return null;
+    var it = (try q.cbor.parse(record.payload)).children();
+    var result: ?Parts = null;
+    while (it.rest.len != 0) {
+        const key = try it.next();
+        if (key.n == 7) return null;
+        const start = record.payload.len - it.rest.len;
+        _ = try it.next();
+        if (key.n == 2) result = .{ .prefix = record.payload[0..start], .suffix = it.rest };
+    }
+    return result;
+}
+
+fn validEdit(base: Record, text: []const u8) bool {
+    return text.len <= 8192 and std.mem.trim(u8, text, " \r\n\t").len != 0 and !equal(u8, base.text, text);
+}
+
+pub fn preview(base: Record, patch: Record) !?Preview {
+    if (base.kind != patch.kind or !equal(u8, &base.id, &patch.id) or !validEdit(base, patch.text)) return null;
+    const left = try parts(base) orelse return null;
+    const right = try parts(patch) orelse return null;
+    if (!equal(u8, left.prefix, right.prefix) or !equal(u8, left.suffix, right.suffix)) return null;
+    return .{ .current = base.text, .proposed = patch.text };
+}
+
+/// Caller owns the record. Keep every other canonical field byte-for-byte.
+pub fn replaceText(a: std.mem.Allocator, base: Record, text: []const u8) ![]const u8 {
+    if (!validEdit(base, text)) return error.BadRequest;
+    const split = try parts(base) orelse return error.BadRequest;
+    var encoded: [8195]u8 = undefined;
+    var encoder = q.cbor.Encoder{ .dst = &encoded };
+    try encoder.string(.text, text);
+    const size = split.prefix.len + encoder.used + split.suffix.len;
+    if (size + 24 > 128 * 1024) return error.BadRequest;
+    const payload = try std.mem.concat(a, u8, &.{ split.prefix, encoded[0..encoder.used], split.suffix });
+    defer a.free(payload);
+    const result = try a.alloc(u8, size + 24);
+    errdefer a.free(result);
+    return q.schema.writeRecord(result, base.id, base.kind, payload, &.{}) catch return error.BadRequest;
+}

@@ -129,6 +129,7 @@ The GCP server accepts PUT at `/v1/documents/{document}/revisions/{revision}/cor
 | node | Existing node UUIDv7 |
 | before | 64 hexadecimal characters of the base QuillDoc node content hash |
 | record | Standard padded Base64 of one complete canonical replacement record |
+| text | Alternative to record for plain text edits. Supply exactly one of text or record. |
 | reason | Nonblank UTF-8 explanation up to 2048 bytes |
 
 The replacement must preserve the ID, type and ordered children and must change the content. The server supplies the author and submission time. Identical retries leave the first timestamp intact. An authenticated independently appointed reviewer sends an empty POST to the same path followed by `/approve`. Success returns 204. Changing a proposal or attempting to replace an approval returns 409. A stale base returns 412. A decision records an overlay for a rebuild. Publication still requires a new validated revision and search generation.
@@ -153,6 +154,8 @@ HTTP 204 acknowledges a recorded decision. Replaying a prior successful event do
 
 GET `/v1/documents/{document}/revisions/{revision}/corrections?subject={subject}` requires current membership and an active appointment for the document's assigned subject. The server scans four proposals at a time in ID order, excluding the reviewer's own submissions and nodes with a recorded decision. Pass next unchanged as cursor until null, even when items is empty.
 
-Each item contains id, node, reason, submitted_ms, before, record and source_ordinal. The record is a Base64 QuillDoc node. Treat all contributor content as untrusted. Keep the corresponding original page visible when reviewing it. A null ordinal cannot establish a single matching page. The response omits internal account identifiers.
+Each item contains id, node, reason, submitted_ms, before, record, preview and source_ordinal. The record is a Base64 QuillDoc node. Treat all contributor content as untrusted. Keep the corresponding original page visible when reviewing it. A null ordinal cannot establish a single matching page. The response omits internal account identifiers.
+
+The server accepts text changes to paragraphs, headings, problems, subproblems and shared instructions without inline runs. Both texts must fit 8192 UTF-8 bytes. The replacement must be nonblank. A preview contains current and proposed strings only when the source ordinal is available and the entire record outside the encoded text field is unchanged. For a null preview, require full record review. Never approve from a partial comparison.
 
 The corrections.partition string joins the compact document, revision and subject UUIDs with underscores. Existing proposals written before this field was added need a trusted backfill from their metadata to appear in the queue.

@@ -421,3 +421,9 @@ Local zig build test api local passed 30/30 steps and 81 tests. Transport cases 
 The default build keeps the loopback token flow. A separate HTTPS build uses Identity Platform Google authorization codes and a memory-only ID token. The production build rejected a missing public key and compiled with a fixture key. Removed the generated test output from the production path. Hosted CI passed both jobs at fcf50eb (52999057431).
 
 Local lint, typecheck, isolated Chromium sign-in, local reader, PDF comparison and six Bun integration tests (84 assertions) passed. Simulated responses exercised state mismatch, replay, membership denial, catalog access and logout. Live Google provider configuration, onboarding and GCP hosting remain unverified.
+
+### M7 — plain text correction review
+
+PUT now accepts text as an alternative to a canonical record. The server preserves all fields outside the encoded text, validates the regenerated node and applies the same transactional checks. A reviewer gets a preview only for bounded supported edits with identical surrounding bytes and a mapped original. Arbitrary canonical replacements still require full record review.
+
+Local zig build test api local passed 30/30 steps and 81 tests. Cases include hidden extension changes, preserving extension bytes across UTF-8 length changes, unchanged and oversized edits, HTTP retries across representations and mixed input rejection. No live Firestore calls.
