@@ -1,3 +1,5 @@
+import "./solutions";
+import { keyed } from "lit/directives/keyed.js";
 import { cloud, begin, callback, finish } from "./identity";
 import { LitElement, html, nothing } from "lit";
 import "@hawk2/quill-reader";
@@ -93,6 +95,20 @@ class Library extends LitElement {
   private results: Hit[] = [];
   private status = "";
   private active?: AbortController;
+  private problemActions = (node: string) => {
+    if (!this.book || (this.book.requires_original && !this.paired))
+      return nothing;
+    const path = this.base + "/problems/" + node + "/solutions";
+    return keyed(
+      path,
+      html`<quill-solutions
+        .path=${path}
+        .newId=${uuid}
+        .request=${this.api.bind(this)}
+        .run=${this.run.bind(this)}
+      ></quill-solutions>`,
+    );
+  };
   private get reader() {
     return this.querySelector<QuillReader>("quill-reader");
   }
@@ -748,6 +764,7 @@ class Library extends LitElement {
                   ${cloud && book.requires_original ? this.editor() : nothing}
                   ${!book.requires_original || this.paired
                     ? html`<quill-reader
+                        .problemActions=${this.problemActions}
                         .highlights=${this.notes?.items.flatMap(
                           ({ node, start, end }) =>
                             node && start !== null && end !== null

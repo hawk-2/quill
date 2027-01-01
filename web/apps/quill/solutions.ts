@@ -1,0 +1,252 @@
+import { LitElement, html, nothing } from "lit";
+import { cloud } from "./identity";
+
+interface Answer {
+  id: string;
+  mine: boolean;
+  authorship: string;
+  automated: string;
+  human: string;
+  body: {
+    steps: { explanation: string; justification: string }[];
+    answer: string;
+    assumptions: string;
+    hints: string[];
+  };
+}
+interface Page {
+  items: Answer[];
+  next: string | null;
+}
+type Audience = "private" | "hunter" | "class";
+
+export class ProblemSolutions extends LitElement {
+  protected override createRenderRoot() {
+    return this;
+  }
+  declare path: string;
+  declare request: <T>(
+    path: string,
+    method?: string,
+    body?: unknown,
+  ) => Promise<T>;
+  declare run: (task: () => Promise<void>) => Promise<void>;
+  declare newId: () => string;
+  private page?: Page;
+  private audience: Audience = "private";
+  private classId = "";
+  private draft = "";
+  private count = 1;
+  private message = "";
+
+  private url(suffix = "", cursor = "") {
+    const params = new URLSearchParams({ visibility: this.audience });
+    if (this.audience === "class") params.set("class", this.classId);
+    if (cursor) params.set("cursor", cursor);
+    return this.path + suffix + "?" + params;
+  }
+  private async load(audience: Audience, classId = "", cursor = "") {
+    if (this.draft || !this.isConnected) return;
+    this.audience = audience;
+    this.classId = classId;
+    this.message = "";
+    this.page = undefined;
+    this.requestUpdate();
+    this.page = await this.request<Page>(this.url("", cursor));
+    this.requestUpdate();
+  }
+  private submit(event: SubmitEvent) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget as HTMLFormElement);
+    const steps = data.getAll("explanation").map((explanation, i) => ({
+      explanation,
+      justification: data.getAll("justification")[i],
+    }));
+    const hints = String(data.get("hint")).trim();
+    const id = this.draft;
+    void this.run(async () => {
+      if (!id || id !== this.draft || !this.isConnected) return;
+      await this.request(this.url("/" + id), "PUT", {
+        steps,
+        answer: data.get("answer"),
+        assumptions: data.get("assumptions"),
+        hints: hints ? [hints] : [],
+      });
+      if (!this.isConnected) return;
+      this.draft = "";
+      this.page = undefined;
+      this.message = "Solution saved. It has not been reviewed.";
+      this.requestUpdate();
+    });
+  }
+  private composer() {
+    return html`<form @submit=${this.submit}>
+      <label
+        >Assumptions<textarea name="assumptions" maxlength="4096"></textarea>
+      </label>
+      ${Array.from(
+        { length: this.count },
+        (_, i) =>
+          html` <label
+              >Step ${i + 1}<textarea name="explanation" required></textarea>
+            </label>
+            <label
+              >Justification ${i + 1}<textarea
+                name="justification"
+                required
+              ></textarea>
+            </label>`,
+      )}
+      <button
+        type="button"
+        ?disabled=${this.count >= 64}
+        @click=${() => {
+          this.count++;
+          this.requestUpdate();
+        }}
+      >
+        Add step
+      </button>
+      ${this.count > 1
+        ? html`<button
+            type="button"
+            @click=${() => {
+              this.count--;
+              this.requestUpdate();
+            }}
+          >
+            Remove last step
+          </button>`
+        : nothing}
+      <label>Final answer<textarea name="answer" required></textarea></label>
+      <label
+        >Optional hint<textarea name="hint" maxlength="4096"></textarea>
+      </label>
+      <button>
+        ${this.audience === "private"
+          ? "Save private solution"
+          : this.audience === "hunter"
+            ? "Share solution with Hunter"
+            : "Share solution with class"}
+      </button>
+      <button
+        type="button"
+        @click=${() => {
+          this.draft = "";
+          this.requestUpdate();
+        }}
+      >
+        Cancel
+      </button>
+    </form>`;
+  }
+  private answer(item: Answer) {
+    const body = item.body;
+    return html`<section>
+      <p>
+        ${item.mine ? "Your solution · " : ""}${item.authorship} · ${item.human}
+        · Automated check ${item.automated.replaceAll("_", " ")}
+      </p>
+      ${body.hints.map(
+        (text) =>
+          html`<details>
+            <summary>Hint</summary>
+            <p>${text}</p>
+          </details>`,
+      )}
+      <details>
+        <summary>Show reasoning and answer</summary>
+        ${body.assumptions
+          ? html`<p>Assumptions — ${body.assumptions}</p>`
+          : nothing}
+        <ol>
+          ${body.steps.map(
+            (step) =>
+              html`<li>
+                <p>${step.explanation}</p>
+                <p>${step.justification}</p>
+              </li>`,
+          )}
+        </ol>
+        <p><strong>Answer</strong> ${body.answer}</p>
+      </details>
+    </section>`;
+  }
+  protected override render() {
+    const next = this.page?.next;
+    return html`<details class="reviews">
+      <summary>Solutions</summary>
+      ${this.message ? html`<p role="status">${this.message}</p>` : nothing}
+      ${!this.draft
+        ? html`<div class="scopes">
+            <button @click=${() => this.run(() => this.load("private"))}>
+              Private solutions
+            </button>
+            ${cloud
+              ? html`<button
+                    @click=${() => this.run(() => this.load("hunter"))}
+                  >
+                    Hunter solutions
+                  </button>
+                  <form
+                    @submit=${(event: SubmitEvent) => {
+                      event.preventDefault();
+                      const id = new FormData(
+                        event.currentTarget as HTMLFormElement,
+                      ).get("class");
+                      void this.run(() => this.load("class", String(id)));
+                    }}
+                  >
+                    <input
+                      name="class"
+                      aria-label="Solution class ID"
+                      placeholder="Class ID"
+                      required
+                      pattern="[0-9a-f]{32}"
+                    />
+                    <button>Class solutions</button>
+                  </form>`
+              : nothing}
+          </div>`
+        : nothing}
+      ${this.page
+        ? html`
+            <h3>
+              ${this.audience === "private"
+                ? "Only me"
+                : this.audience === "hunter"
+                  ? "Hunter"
+                  : "Class " + this.classId}
+            </h3>
+            ${this.draft
+              ? this.composer()
+              : html`
+                  <button
+                    @click=${() => {
+                      this.draft = this.newId();
+                      this.count = 1;
+                      this.requestUpdate();
+                    }}
+                  >
+                    Write solution
+                  </button>
+                  ${this.page.items.length
+                    ? this.page.items.map((item) => this.answer(item))
+                    : html`<p>No solutions on this page.</p>`}
+                  ${next
+                    ? html`<button
+                        @click=${() =>
+                          this.run(() =>
+                            this.load(this.audience, this.classId, next),
+                          )}
+                      >
+                        More solutions
+                      </button>`
+                    : nothing}
+                `}
+          `
+        : nothing}
+    </details>`;
+  }
+}
+customElements.define("quill-solutions", ProblemSolutions);

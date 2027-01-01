@@ -39,6 +39,27 @@ await library(async (page, button) => {
   await button("Delete").click();
   await page.getByText("Study this passage").waitFor({ state: "detached" });
   await page.waitForFunction(() => !CSS.highlights.has("quill-passage"));
+  const panel = page.locator("quill-solutions").first();
+  await panel.getByText("Solutions", { exact: true }).click();
+  await panel.getByText("Private solutions").click();
+  await panel.getByText("Write solution").click();
+  await panel.getByLabel("Step 1").fill("Count A");
+  await panel.getByLabel("Justification 1").fill("A contributes one");
+  await panel.getByText("Add step").click();
+  await panel.getByLabel("Step 2").fill("Add B");
+  await panel.getByLabel("Justification 2").fill("B contributes one");
+  await panel.getByLabel("Final answer").fill("Two parts");
+  await panel.getByLabel("Optional hint").fill("Look at the labels");
+  await panel.getByText("Save private solution").click();
+  await panel.getByText(/Solution saved/).waitFor();
+  await panel.getByText("Private solutions").click();
+  await panel.getByText(/community · unreviewed/).waitFor();
+  await panel.getByText("Hint", { exact: true }).click();
+  await panel.getByText("Look at the labels").waitFor();
+  await panel.getByText("Show reasoning and answer").click();
+  await panel.getByText("A contributes one").waitFor();
+  await panel.getByText("B contributes one").waitFor();
+  await panel.getByText(/Two parts/).waitFor();
   // A synthetic transport isolates display policy from PDF ingestion.
   const pdf = await Bun.file("tests/integration/quill.pdf").bytes();
   const originalTag = '"fixture"';

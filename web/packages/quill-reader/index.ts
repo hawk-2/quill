@@ -50,7 +50,11 @@ class Session {
 
 /** No application identity or catalog dependency. Only open approved sources. */
 export class QuillReader extends LitElement {
-  static override properties = { highlights: { attribute: false } };
+  static override properties = {
+    problemActions: { attribute: false },
+    highlights: { attribute: false },
+  };
+  declare problemActions?: (node: string) => unknown;
   declare highlights?: readonly SelectionAnchor[];
   private marked: Range[] = [];
   private clearHighlights() {
@@ -251,7 +255,8 @@ export class QuillReader extends LitElement {
         return html`<p class="instruction">${text}</p>`;
       case "problem":
       case "subproblem":
-        return html`<p class=${node.kind}><b>${node.label}</b> ${text}</p>`;
+        return html`<p class=${node.kind}><b>${node.label}</b> ${text}</p>
+          ${node.kind === "problem" ? this.problemActions?.(node.id) : nothing}`;
       case "quotation":
         return html`<blockquote>${text}</blockquote>`;
       case "diagram":

@@ -467,3 +467,9 @@ Local lint, typecheck and reader passed. Isolated Chromium exercised private, Hu
 Added revision-scoped PUT and paged GET for authored steps, justifications, final answer, assumptions and hints. The server captures the author and derives the dependency set from the pinned problem. Shared Firestore helpers recheck active publication, membership and optional class grants. Create-only writes permit exact retries. Local storage is private, bounded per problem and atomically replaced. Unreviewed contributions publish without automated checks.
 
 A clean build before this change passed 36/36 steps and 82 tests. After integration zig build test api local passed 30/30 steps and 82 tests. Firestore transport tests exercised revocation, author mismatch, idempotency, conflicts and wrong partitions. Seven Bun integration tests passed with 100 assertions, including private submission across restarts, invalid inputs and forged status rejection. No live GCP writes. Verification evidence, moderation, ranking and generated solution publication are pending.
+
+### M8 — community solution interface
+
+A generic problem action callback lets the application attach a problem-specific Lit panel to the reusable reader. The panel loads a selected scope on demand, supports multiple justified steps, shows hints separately and labels unreviewed submissions. Each form keeps one revision ID for retries.
+
+Chromium created and reopened a two-step private solution with a hint against the real loopback server. Local PDF comparison and simulated cloud identity tests passed. Typecheck passed. A second formatting pass fixed wrapping in solutions.ts and lint passed on rerun. Cloud shared solution submission has transport coverage only.
