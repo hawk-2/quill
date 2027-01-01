@@ -433,3 +433,9 @@ Local zig build test api local passed 30/30 steps and 81 tests. Cases include hi
 The HTTPS reader can load pending corrections for an assigned subject on unreviewed PDFs. It withholds candidate text and approval until the corresponding physical PDF page renders. Page changes close the comparison. A successful decision clears the queue. Complex records still require a separate full record comparison.
 
 Local lint, TypeScript, local reader, ingestion comparison and isolated identity browser tests passed. Chromium used a synthetic PDF and simulated authenticated range requests. The test rejected an unavailable page, withheld a complex record and observed exactly one explicit approval. Live authorization remains untested.
+
+### M7 and M8 — submitting extraction corrections
+
+The access query discovers the subject from Firestore, checks current appointment status and returns eligible text and its base hash on request. The browser binds the draft to the displayed match and source page, reuses the proposal ID during retries and discards the form on page changes. Reviewers no longer need to enter subject identifiers.
+
+Local zig build test api local passed 30/30 steps and 81 tests including access discovery and invalid parameter checks. TypeScript and the isolated Chromium test passed. The browser decoded a compressed fixture via WASM, paired it with a synthetic PDF, submitted a text correction and reviewed a separate fixture proposal. The test intercepts authentication, mapping and persistence. No live cloud verification.

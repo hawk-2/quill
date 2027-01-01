@@ -54,7 +54,7 @@ fn requireAppointment(tx: fs.Transaction, actor: q.Hash, subject: q.Id, now: i64
     if (grant.fields.revoked.booleanValue or expiry <= now) return error.Forbidden;
     return .{ .reviewer = actor, .subject = subject, .expires_ms = expiry, .revoked = false };
 }
-fn authorize(tx: fs.Transaction, actor: q.Hash, document: q.Id, revision: q.Id, subject_id: q.Id, now: i64) !void {
+fn assigned(tx: fs.Transaction, actor: q.Hash, document: q.Id, revision: q.Id, now: i64) !q.Id {
     const member = try tx.get(catalog.Member, "memberships", &hex(actor, .lower)) orelse return error.Forbidden;
     const m = try member.fields.decode();
     if (m.state != .approved or (m.expires_at != null and m.expires_at.? <= @divFloor(now, 1000))) return error.Forbidden;
@@ -62,10 +62,27 @@ fn authorize(tx: fs.Transaction, actor: q.Hash, document: q.Id, revision: q.Id, 
     try active.readable();
     if (!active.original_display or active.original == null) return error.Forbidden;
     const subject = try tx.get(Subject, "document_subjects", &hex(document, .lower)) orelse return error.Forbidden;
-    if (!equal(u8, subject.fields.subject.stringValue, &hex(subject_id, .lower))) return error.Forbidden;
+    const id = try parseHex(16, subject.fields.subject.stringValue);
+    if (!q.validId(id)) return error.InvalidResponse;
+    return id;
+}
+fn authorize(tx: fs.Transaction, actor: q.Hash, document: q.Id, revision: q.Id, subject_id: q.Id, now: i64) !void {
+    if (!equal(u8, &try assigned(tx, actor, document, revision, now), &subject_id)) return error.Forbidden;
 }
 
 pub const Corrections = struct {
+    pub const Access = struct { subject: q.Id, reviewer: bool };
+    pub fn access(self: Corrections, a: Allocator, actor: q.Hash, document: q.Id, revision: q.Id) !Access {
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const now = std.time.milliTimestamp();
+        const subject = try assigned(tx, actor, document, revision, now);
+        _ = requireAppointment(tx, actor, subject, now) catch |err| switch (err) {
+            error.Forbidden => return .{ .subject = subject, .reviewer = false },
+            else => return err,
+        };
+        return .{ .subject = subject, .reviewer = true };
+    }
     pub const Page = struct { items: []const c.Proposal, next: ?q.Id };
     pub const page_size = 4;
 

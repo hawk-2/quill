@@ -11,6 +11,17 @@ interface Hit {
   node: string;
   source_ordinal: number | null;
 }
+interface Edit {
+  node: string;
+  before: string;
+  source_ordinal: number;
+  text: string;
+}
+interface Access {
+  subject: string;
+  reviewer: boolean;
+  edit: Edit | null;
+}
 interface Correction extends Hit {
   id: string;
   reason: string;
@@ -109,6 +120,8 @@ class Library extends LitElement {
     super.disconnectedCallback();
   }
   private resetBook() {
+    this.matched = undefined;
+    this.draft = undefined;
     this.queue = undefined;
     this.reviewing = undefined;
     this.subject = "";
@@ -267,12 +280,88 @@ class Library extends LitElement {
     );
   }
   private clearPair() {
+    this.matched = undefined;
+    this.draft = undefined;
     this.reviewing = undefined;
     if (this.book?.requires_original) {
       this.reader?.close();
       this.paired = false;
       this.requestUpdate();
     }
+  }
+  private matched?: Hit;
+  private draft?: Edit & { subject: string; id: string };
+  private async suggest(hit: Hit) {
+    const access = await this.api<Access>(
+      this.base + "/corrections?access=1&node=" + encodeURIComponent(hit.node),
+    );
+    if (this.matched !== hit) return;
+    const edit = access.edit;
+    if (
+      !edit ||
+      edit.node !== hit.node ||
+      edit.source_ordinal !== hit.source_ordinal
+    ) {
+      this.status = "This match requires full record editing.";
+      return;
+    }
+    this.draft = { ...edit, subject: access.subject, id: uuid() };
+  }
+  private editor() {
+    const hit = this.matched;
+    if (!hit) return nothing;
+    const draft = this.draft;
+    if (!draft)
+      return html`<button @click=${() => this.run(() => this.suggest(hit))}>
+        Suggest correction
+      </button>`;
+    return html`<form
+      class="reviews"
+      @submit=${(event: SubmitEvent) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget as HTMLFormElement);
+        void this.run(async () => {
+          if (this.draft !== draft || this.matched !== hit) return;
+          const { id, subject, node, before } = draft;
+          await this.api(this.base + "/corrections/" + id, "PUT", {
+            subject,
+            node,
+            before,
+            text: fields.get("text"),
+            reason: fields.get("reason"),
+          });
+          this.draft = undefined;
+          this.status = "Correction submitted for independent review.";
+        });
+      }}
+    >
+      <label
+        >Corrected text<textarea
+          name="text"
+          rows="5"
+          required
+          maxlength="8192"
+          .value=${draft.text}
+        ></textarea>
+      </label>
+      <label
+        >Reason for correction<textarea
+          name="reason"
+          required
+          maxlength="2048"
+        ></textarea>
+      </label>
+      <button>Submit correction</button>
+      <button
+        type="button"
+        @click=${() => {
+          this.draft = undefined;
+          this.requestUpdate();
+        }}
+      >
+        Cancel
+      </button>
+    </form>`;
   }
   private queue?: Page<Correction>;
   private subject = "";
@@ -320,25 +409,22 @@ class Library extends LitElement {
     const next = this.queue?.next;
     return html`<details class="reviews">
       <summary>Review corrections</summary>
-      <form
-        @submit=${(event: SubmitEvent) => {
-          event.preventDefault();
-          const subject = String(
-            new FormData(event.currentTarget as HTMLFormElement).get("subject"),
-          );
-          void this.run(() => this.loadQueue(subject));
-        }}
+      <button
+        @click=${() =>
+          this.run(async () => {
+            this.clearPair();
+            this.queue = undefined;
+            const access = await this.api<Access>(
+              this.base + "/corrections?access=1",
+            );
+            if (access.reviewer) await this.loadQueue(access.subject);
+            else
+              this.status =
+                "An active subject reviewer appointment is required.";
+          })}
       >
-        <label
-          >Subject ID
-          <input
-            name="subject"
-            required
-            pattern="[0-9a-f]{32}"
-            autocomplete="off"
-        /></label>
-        <button>Load queue</button>
-      </form>
+        Load queue
+      </button>
       ${this.queue?.items.length === 0
         ? html`<p>No pending corrections on this page.</p>`
         : nothing}
@@ -391,6 +477,7 @@ class Library extends LitElement {
     }
     if (book !== this.book) return;
     this.paired = true;
+    this.matched = hit;
     this.requestUpdate();
     await this.updateComplete;
     if (book === this.book && this.paired) this.read(hit.node);
@@ -578,6 +665,7 @@ class Library extends LitElement {
                         Match ${i + 1}
                       </button>`,
                   )}
+                  ${cloud && book.requires_original ? this.editor() : nothing}
                   ${!book.requires_original || this.paired
                     ? html`<quill-reader
                         .highlights=${this.notes?.items.flatMap(

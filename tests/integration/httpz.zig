@@ -1250,6 +1250,10 @@ test "approved corrections survive retries and require reconciliation after dive
     const mixed = try std.fmt.allocPrint(a, "{s},\"record\":\"\"}}", .{plain[0 .. plain.len - 1]});
     try expectMethod(address, "PUT", path, auth, mixed, 400, "BadRequest");
     const queue = "/v1/documents/01900000000070008000000000000001/revisions/01900000000070008000000000000017/corrections?subject=01900000000070008000000000000015";
+    const access = "/v1/documents/01900000000070008000000000000001/revisions/01900000000070008000000000000017/corrections?access=1";
+    try expectResponse(address, access, auth, 200, "\"subject\":\"01900000000070008000000000000015\"");
+    try expectResponse(address, access ++ "&node=01900000000070008000000000000005", auth, 200, "\"reviewer\":true");
+    try expectResponse(address, access ++ "&cursor=1", auth, 400, "BadRequest");
     try expectResponse(address, queue, auth, 200, "\"items\":[]");
     try expectRequest(address, path ++ "/approve", auth, "", 403, "Forbidden");
 }

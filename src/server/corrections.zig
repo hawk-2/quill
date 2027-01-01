@@ -25,6 +25,22 @@ pub fn serve(api: Corrections, store: Store, uid: []const u8, publication: catal
     defer query.reader.deinit();
     if (req.method == .GET) {
         const params = try req.query();
+        if (params.get("access")) |flag| {
+            if (!std.mem.eql(u8, flag, "1") or params.get("subject") != null or params.get("cursor") != null) return error.BadRequest;
+            const access = try api.access(a, actor, publication.document, publication.revision);
+            const Edit = struct { node: []const u8, before: []const u8, text: []const u8, source_ordinal: u32 };
+            var edit: ?Edit = null;
+            if (params.get("node")) |raw| {
+                const node = try parseId(raw);
+                const base = try query.node(node);
+                if (try edits.editable(base)) {
+                    if (try query.sourceOrdinal(node, publication.original.?.digest)) |ordinal| {
+                        edit = .{ .node = raw, .before = try a.dupe(u8, &std.fmt.bytesToHex(base.contentHash(), .lower)), .text = base.text, .source_ordinal = ordinal };
+                    }
+                }
+            }
+            return res.json(.{ .subject = &std.fmt.bytesToHex(access.subject, .lower), .reviewer = access.reviewer, .edit = edit, .requires_original = true }, .{});
+        }
         const subject = try parseId(params.get("subject"));
         const after = if (params.get("cursor")) |cursor| try parseId(cursor) else null;
         const page = try api.pending(a, actor, publication.document, publication.revision, subject, after);

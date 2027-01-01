@@ -101,6 +101,10 @@ fn parts(record: Record) !?Parts {
     return result;
 }
 
+pub fn editable(record: Record) !bool {
+    return try parts(record) != null;
+}
+
 fn validEdit(base: Record, text: []const u8) bool {
     return text.len <= 8192 and std.mem.trim(u8, text, " \r\n\t").len != 0 and !equal(u8, base.text, text);
 }

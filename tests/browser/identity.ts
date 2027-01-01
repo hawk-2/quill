@@ -28,25 +28,71 @@ try {
   const id = "01900000000070008000000000000001";
   const book = {
     document: id,
-    revision: id,
+    revision: id.slice(0, -2) + "17",
     title: "Test book",
     edition: "First",
     verification: "Unreviewed",
     requires_original: true,
     original_available: true,
   };
-  const base = "/v1/documents/" + id + "/revisions/" + id;
+  const base = "/v1/documents/" + id + "/revisions/" + book.revision;
   let approvals = 0;
+  const node = id.slice(0, -2) + "05",
+    before = "a".repeat(64);
+  let submitted = 0;
+  const content = Buffer.from(
+    await Bun.file("tests/conformance/compressed.quilldoc").arrayBuffer(),
+  );
   const pdf = Buffer.from(
     await Bun.file("tests/integration/quill.pdf").arrayBuffer(),
   );
   let redirectOrigin = google;
-  await page.route("**/*", async (route) => {
+  await page.context().route("**/*", async (route) => {
     const req = route.request(),
       url = new URL(req.url());
     if (url.origin === origin) {
       if (url.pathname.startsWith(base + "/")) {
         assert.equal(req.headers().authorization, "Bearer fixture-token");
+        if (url.pathname === base + "/search") {
+          return route.fulfill({
+            json: {
+              matches: [{ node, source_ordinal: 0 }],
+              requires_original: true,
+            },
+          });
+        }
+        if (url.pathname === base + "/content") {
+          const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers().range!)!;
+          const start = Number(range[1]),
+            end = Number(range[2]);
+          return route.fulfill({
+            status: 206,
+            headers: {
+              "Content-Range":
+                "bytes " + start + "-" + end + "/" + content.length,
+              ETag: '"artifact"',
+            },
+            body: content.subarray(start, end + 1),
+          });
+        }
+        if (
+          req.method() === "PUT" &&
+          url.pathname.startsWith(base + "/corrections/")
+        ) {
+          assert.match(
+            url.pathname.slice(-32),
+            /^[a-f0-9]{12}7[a-f0-9]{3}[89ab][a-f0-9]{15}$/,
+          );
+          assert.deepEqual(req.postDataJSON(), {
+            subject: id,
+            node,
+            before,
+            text: "Prove.",
+            reason: "Verb",
+          });
+          submitted++;
+          return route.fulfill({ status: 204 });
+        }
         if (url.pathname === base + "/original") {
           const end = Number(req.headers().range?.split("-")[1]);
           assert.equal(req.headers().range, "bytes=0-" + end);
@@ -60,6 +106,18 @@ try {
           });
         }
         if (url.pathname === base + "/corrections") {
+          if (url.searchParams.get("access") === "1")
+            return route.fulfill({
+              json: {
+                subject: id,
+                reviewer: true,
+                edit:
+                  url.searchParams.get("node") === node
+                    ? { node, before, text: "Explain.", source_ordinal: 0 }
+                    : null,
+                requires_original: true,
+              },
+            });
           assert.equal(url.searchParams.get("subject"), id);
           const preview = {
             current: "Current paragraph",
@@ -103,6 +161,8 @@ try {
           "style.css",
           "katex.min.css",
           "pdf.worker.min.mjs",
+          "worker.js",
+          "quilldoc.wasm",
         ].includes(name)
       )
         return route.fulfill({ path: root + "/" + name });
@@ -191,8 +251,18 @@ try {
   );
   await page.getByRole("button", { name: /Test book/ }).click();
   await page.locator("quill-original canvas").waitFor();
+  await page.getByLabel("Assignment").fill("Page 1");
+  await page.getByText("Find", { exact: true }).click();
+  await page.locator("quill-reader").getByText("Explain.").waitFor();
+  await page.getByText("Suggest correction").click();
+  const field = page.getByLabel("Corrected text");
+  assert.equal(await field.inputValue(), "Explain.");
+  await field.fill("Prove.");
+  await page.getByLabel("Reason for correction").fill("Verb");
+  await page.getByText("Submit correction").click();
+  await page.getByText(/submitted for independent review/).waitFor();
+  assert.equal(submitted, 1);
   await page.getByText("Review corrections").click();
-  await page.getByLabel("Subject ID").fill(id);
   await page.getByText("Load queue").click();
   await page.getByText(/requires full record review/).waitFor();
   await page.getByText("Review 3 · page 100").click();
