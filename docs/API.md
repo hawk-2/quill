@@ -148,3 +148,11 @@ An active administrator may POST to `/v1/reviewer-appointments`. Use a new UUIDv
 For the first appointment, send previous as null and expires_ms as a future Unix timestamp in milliseconds. For a renewal or subsequent appointment, set previous to the latest committed event for this member and subject. To revoke, set expires_ms to null and supply that same precondition. A legacy grant without an event can only be revoked with previous set to null. A reviewer appointment cannot restore membership. Administrators cannot appoint themselves.
 
 HTTP 204 acknowledges a recorded decision. Replaying a prior successful event does not change current access. An event ID reused for different content or a stale previous event returns HTTP 409. The server updates reviewer_appointments and writes an immutable reviewer_events record together. Only trusted administrators should have access to the audit trail.
+
+## Pending correction review
+
+GET `/v1/documents/{document}/revisions/{revision}/corrections?subject={subject}` requires current membership and an active appointment for the document's assigned subject. The server scans four proposals at a time in ID order, excluding the reviewer's own submissions and nodes with a recorded decision. Pass next unchanged as cursor until null, even when items is empty.
+
+Each item contains id, node, reason, submitted_ms, before, record and source_ordinal. The record is a Base64 QuillDoc node. Treat all contributor content as untrusted. Keep the corresponding original page visible when reviewing it. A null ordinal cannot establish a single matching page. The response omits internal account identifiers.
+
+The corrections.partition string joins the compact document, revision and subject UUIDs with underscores. Existing proposals written before this field was added need a trusted backfill from their metadata to appear in the queue.

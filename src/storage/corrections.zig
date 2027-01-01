@@ -9,7 +9,7 @@ const Allocator = std.mem.Allocator;
 const base64 = std.base64.standard;
 const hex = std.fmt.bytesToHex;
 const equal = std.mem.eql;
-const Fields = struct { metadata: fs.Text, record: fs.Text };
+const Fields = struct { partition: ?fs.Text = null, metadata: fs.Text, record: fs.Text };
 const Decision = struct { proposal: fs.Text, reviewer: fs.Text, reviewed_ms: fs.Integer };
 const Grant = struct { expires_ms: fs.Integer, revoked: fs.Flag };
 const Subject = struct { subject: fs.Text };
@@ -28,7 +28,7 @@ fn encode(a: Allocator, p: c.Proposal) !Fields {
     var meta = p;
     meta.replacement = "";
     const dst = try a.alloc(u8, base64.Encoder.calcSize(p.replacement.len));
-    return .{ .metadata = fs.text(try std.json.Stringify.valueAlloc(a, meta, .{})), .record = fs.text(base64.Encoder.encode(dst, p.replacement)) };
+    return .{ .partition = fs.text(try scopeKey(a, p.document, p.revision, p.subject)), .metadata = fs.text(try std.json.Stringify.valueAlloc(a, meta, .{})), .record = fs.text(base64.Encoder.encode(dst, p.replacement)) };
 }
 fn decode(a: Allocator, fields: Fields, id: q.Id) !c.Proposal {
     var p = try std.json.parseFromSliceLeaky(c.Proposal, a, fields.metadata.stringValue, .{});
@@ -44,18 +44,77 @@ fn decode(a: Allocator, fields: Fields, id: q.Id) !c.Proposal {
 fn decisionKey(a: Allocator, document: q.Id, revision: q.Id, node: q.Id) ![]const u8 {
     return std.fmt.allocPrint(a, "{s}_{s}_{s}", .{ hex(document, .lower), hex(revision, .lower), hex(node, .lower) });
 }
-fn authorize(tx: fs.Transaction, actor: q.Hash, p: c.Proposal, now: i64) !void {
+fn scopeKey(a: Allocator, document: q.Id, revision: q.Id, subject: q.Id) ![]const u8 {
+    return std.fmt.allocPrint(a, "{s}_{s}_{s}", .{ hex(document, .lower), hex(revision, .lower), hex(subject, .lower) });
+}
+fn requireAppointment(tx: fs.Transaction, actor: q.Hash, subject: q.Id, now: i64) !c.Appointment {
+    const role_key = try std.fmt.allocPrint(tx.arena, "{s}_{s}", .{ hex(subject, .lower), hex(actor, .lower) });
+    const grant = try tx.get(Grant, "reviewer_appointments", role_key) orelse return error.Forbidden;
+    const expiry = try grant.fields.expires_ms.as(i64);
+    if (grant.fields.revoked.booleanValue or expiry <= now) return error.Forbidden;
+    return .{ .reviewer = actor, .subject = subject, .expires_ms = expiry, .revoked = false };
+}
+fn authorize(tx: fs.Transaction, actor: q.Hash, document: q.Id, revision: q.Id, subject_id: q.Id, now: i64) !void {
     const member = try tx.get(catalog.Member, "memberships", &hex(actor, .lower)) orelse return error.Forbidden;
     const m = try member.fields.decode();
     if (m.state != .approved or (m.expires_at != null and m.expires_at.? <= @divFloor(now, 1000))) return error.Forbidden;
-    const active = try catalog.active(tx, p.document, p.revision);
+    const active = try catalog.active(tx, document, revision);
     try active.readable();
     if (!active.original_display or active.original == null) return error.Forbidden;
-    const subject = try tx.get(Subject, "document_subjects", &hex(p.document, .lower)) orelse return error.Forbidden;
-    if (!equal(u8, subject.fields.subject.stringValue, &hex(p.subject, .lower))) return error.Forbidden;
+    const subject = try tx.get(Subject, "document_subjects", &hex(document, .lower)) orelse return error.Forbidden;
+    if (!equal(u8, subject.fields.subject.stringValue, &hex(subject_id, .lower))) return error.Forbidden;
 }
 
 pub const Corrections = struct {
+    pub const Page = struct { items: []const c.Proposal, next: ?q.Id };
+    pub const page_size = 4;
+
+    /// A page may be empty when all scanned proposals were resolved or
+    /// submitted by the reviewer. Advance the cursor using the last scan.
+    pub fn pending(self: Corrections, a: Allocator, actor: q.Hash, document: q.Id, revision: q.Id, subject: q.Id, after: ?q.Id) !Page {
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const now = std.time.milliTimestamp();
+        try authorize(tx, actor, document, revision, subject, now);
+        _ = try requireAppointment(tx, actor, subject, now);
+        const partition = try scopeKey(a, document, revision, subject);
+        const Cursor = struct { before: bool, values: [1]struct { referenceValue: []const u8 } };
+        const cursor: ?Cursor = if (after) |id| .{ .before = false, .values = .{.{ .referenceValue = try tx.db.name(a, proposals, &hex(id, .lower)) }} } else null;
+        const raw = try tx.runQuery(.{
+            .from = .{.{ .collectionId = proposals }},
+            .where = .{ .fieldFilter = .{ .field = .{ .fieldPath = "partition" }, .op = "EQUAL", .value = fs.text(partition) } },
+            .orderBy = .{.{ .field = .{ .fieldPath = "__name__" }, .direction = "ASCENDING" }},
+            .startAt = cursor,
+            .limit = page_size,
+        });
+        const Row = struct { document: ?fs.Document(Fields) = null, readTime: ?[]const u8 = null };
+        const rows = try std.json.parseFromSliceLeaky([]const Row, a, raw, .{ .ignore_unknown_fields = true });
+        if (rows.len > page_size + 1) return error.InvalidResponse;
+        const items = try a.alloc(c.Proposal, page_size);
+        var count: usize = 0;
+        var scanned: usize = 0;
+        var last = after;
+        for (rows) |row| {
+            const doc = row.document orelse {
+                if (row.readTime == null) return error.InvalidResponse;
+                continue;
+            };
+            if (scanned == page_size or doc.name.len < 32 or doc.updateTime.len == 0) return error.InvalidResponse;
+            const key = doc.name[doc.name.len - 32 ..];
+            const id = try parseHex(16, key);
+            if (!q.validId(id) or !equal(u8, doc.name, try tx.db.name(a, proposals, key))) return error.InvalidResponse;
+            if (last) |prior| if (std.mem.order(u8, &prior, &id) != .lt) return error.InvalidResponse;
+            scanned += 1;
+            last = id;
+            const p = try decode(a, doc.fields, id);
+            if (!equal(u8, &document, &p.document) or !equal(u8, &revision, &p.revision) or !equal(u8, &subject, &p.subject)) return error.InvalidResponse;
+            if (equal(u8, &p.author, &actor)) continue;
+            if (try tx.get(Decision, approvals, try decisionKey(a, document, revision, p.node)) != null) continue;
+            items[count] = p;
+            count += 1;
+        }
+        return .{ .items = items[0..count], .next = if (scanned == page_size) last else null };
+    }
     db: fs.Firestore,
 
     pub fn submit(self: Corrections, a: Allocator, actor: q.Hash, p: c.Proposal, query: *q.query.Query) !void {
@@ -64,7 +123,7 @@ pub const Corrections = struct {
         var submitted = p;
         var tx = try self.db.begin(a);
         defer tx.abort();
-        try authorize(tx, actor, p, std.time.milliTimestamp());
+        try authorize(tx, actor, p.document, p.revision, p.subject, std.time.milliTimestamp());
         const key = hex(p.id, .lower);
         if (try tx.get(Fields, proposals, &key)) |doc| {
             submitted.submitted_ms = (try decode(a, doc.fields, p.id)).submitted_ms;
@@ -82,10 +141,8 @@ pub const Corrections = struct {
         const stored = try tx.get(Fields, proposals, &hex(id, .lower)) orelse return error.NotFound;
         const p = try decode(a, stored.fields, id);
         const now = std.time.milliTimestamp();
-        try authorize(tx, actor, p, now);
-        const role_key = try std.fmt.allocPrint(a, "{s}_{s}", .{ hex(p.subject, .lower), hex(actor, .lower) });
-        const grant = try tx.get(Grant, "reviewer_appointments", role_key) orelse return error.Forbidden;
-        const appointment = c.Appointment{ .reviewer = actor, .subject = p.subject, .expires_ms = try grant.fields.expires_ms.as(i64), .revoked = grant.fields.revoked.booleanValue };
+        try authorize(tx, actor, p.document, p.revision, p.subject, now);
+        const appointment = try requireAppointment(tx, actor, p.subject, now);
         const result = try c.Approval.approve(p, query, try a.alloc(u32, 4096), appointment, actor, now);
         const key = try decisionKey(a, p.document, p.revision, p.node);
         if (try tx.get(Decision, approvals, key)) |doc| {

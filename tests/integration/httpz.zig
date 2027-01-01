@@ -1099,6 +1099,19 @@ test "approved corrections survive retries and require reconciliation after dive
             if (std.mem.endsWith(u8, r.path, ":runQuery")) {
                 const payload = try std.json.parseFromSliceLeaky(std.json.Value, alloc, r.body.?, .{});
                 const request = payload.object.get("structuredQuery").?.object;
+                if (std.mem.eql(u8, request.get("from").?.array.items[0].object.get("collectionId").?.string, "corrections")) {
+                    try t.expectEqualStrings("a+/=", payload.object.get("transaction").?.string);
+                    try t.expectEqual(4, request.get("limit").?.integer);
+                    const item = try std.json.parseFromSliceLeaky(std.json.Value, alloc, self.proposal.?, .{});
+                    const selected = request.get("where").?.object.get("fieldFilter").?.object.get("value").?.object.get("stringValue").?.string;
+                    try t.expectEqualStrings(item.object.get("fields").?.object.get("partition").?.object.get("stringValue").?.string, selected);
+                    if (request.get("startAt")) |cursor| {
+                        try t.expect(!cursor.object.get("before").?.bool);
+                        try t.expectEqualStrings(item.object.get("name").?.string, cursor.object.get("values").?.array.items[0].object.get("referenceValue").?.string);
+                        return .{ .status = 200, .body = "[]" };
+                    }
+                    return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(alloc, .{.{ .document = item }}, .{}) };
+                }
                 try t.expectEqualStrings("correction_approvals", request.get("from").?.array.items[0].object.get("collectionId").?.string);
                 try t.expectEqual(257, request.get("limit").?.integer);
                 try t.expect(request.get("startAt").?.object.get("before").?.bool);
@@ -1141,6 +1154,15 @@ test "approved corrections survive retries and require reconciliation after dive
     const store = backend.Corrections{ .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = Mock.send } } };
     try store.submit(a, author, p, &query);
     try store.submit(a, author, p, &query);
+    const waiting = try store.pending(a, actor, p.document, p.revision, p.subject, null);
+    try t.expectEqual(1, waiting.items.len);
+    try t.expectEqualSlices(u8, p.replacement, waiting.items[0].replacement);
+    try t.expectEqual(0, (try store.pending(a, author, p.document, p.revision, p.subject, null)).items.len);
+    try t.expectEqual(0, (try store.pending(a, actor, p.document, p.revision, p.subject, p.id)).items.len);
+    try t.expectError(error.Forbidden, store.pending(a, actor, p.document, p.revision, id, null));
+    mock.revoked = true;
+    try t.expectError(error.Forbidden, store.pending(a, actor, p.document, p.revision, p.subject, null));
+    mock.revoked = false;
     var edited = p;
     edited.reason = "different";
     try t.expectError(error.Conflict, store.submit(a, author, edited, &query));
@@ -1160,6 +1182,7 @@ test "approved corrections survive retries and require reconciliation after dive
     try t.expectEqual(2, mock.base.commits);
     const saved = (try store.approved(a, p.document, p.revision, id)).?;
     try t.expectEqualStrings("Prove", (try saved.apply(p.document, base, &ends)).text);
+    try t.expectEqual(0, (try store.pending(a, actor, p.document, p.revision, p.subject, null)).items.len);
     const batch = (try store.batch(a, p.document, p.revision)).?;
     try t.expectEqual(1, batch.decisions.len);
     try t.expectEqualSlices(u8, p.replacement, batch.decisions[0].proposal.replacement);
@@ -1209,6 +1232,8 @@ test "approved corrections survive retries and require reconciliation after dive
     try expectMethod(address, "PUT", path, "", body, 401, "Unauthorized");
     try expectMethod(address, "PUT", path, auth, "{}", 400, "BadRequest");
     try expectMethod(address, "PUT", path, auth, body, 204, "no-store");
+    const queue = "/v1/documents/01900000000070008000000000000001/revisions/01900000000070008000000000000017/corrections?subject=01900000000070008000000000000015";
+    try expectResponse(address, queue, auth, 200, "\"items\":[]");
     try expectRequest(address, path ++ "/approve", auth, "", 403, "Forbidden");
 }
 

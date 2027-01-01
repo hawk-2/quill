@@ -120,6 +120,7 @@ pub const App = struct {
         router.delete("/v1/jobs/:job", jobRequest, .{});
         router.get("/v1/documents", list, .{});
         router.get("/v1/documents/:document", describe, .{});
+        router.get("/v1/documents/:document/revisions/:revision/corrections", correction, .{});
         const changes = "/v1/documents/:document/revisions/:revision/corrections/:correction";
         router.put(changes, correction, .{});
         router.post(changes ++ "/approve", correction, .{});

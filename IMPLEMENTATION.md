@@ -409,3 +409,9 @@ Clean local build of test, validation-worker, api, local and wasm passed 36/36 s
 Added administrator-only appointment, renewal and revocation for the GCP membership service. An appointment names one subject and member, has an explicit expiry and requires current membership. Transactions recheck the administrator and write a versioned appointment and a create-only event atomically. An exact retry is acknowledged without replaying the old state. A legacy appointment without an event can be revoked before renewing. Administrators may not appoint themselves.
 
 Local zig build test api local validation-worker passed all 33 steps and 81 tests. The Firestore transport fixture exercised administrative permissions, expired requests, inactive targets, stale event preconditions, duplicate commands and replay after revocation. A real loopback request by a nonadministrator returned 403. No production role changes were made. The single-operator local server does not grant reviewer roles.
+
+### M7 — subject-scoped review queue
+
+Added paginated pending correction retrieval under the active document revision. Firestore verifies membership, subject assignment and reviewer appointment inside the read transaction. The query checks returned document paths, ordering and proposal scope. It filters self-authored and resolved entries. The API validates the base hash and returns the canonical candidate and physical source ordinal without internal author IDs. Four proposals per page bound read size. Older proposal documents need a partition field backfill if present.
+
+Local zig build test api local passed 30/30 steps and 81 tests. Transport cases cover filtering, cursor use, role revocation, wrong subjects and resolved decisions. Loopback GET checked the empty queue. Live Firestore indexing, reviewer UI and end-to-end review are pending.
