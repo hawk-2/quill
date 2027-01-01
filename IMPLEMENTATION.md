@@ -427,3 +427,9 @@ Local lint, typecheck, isolated Chromium sign-in, local reader, PDF comparison a
 PUT now accepts text as an alternative to a canonical record. The server preserves all fields outside the encoded text, validates the regenerated node and applies the same transactional checks. A reviewer gets a preview only for bounded supported edits with identical surrounding bytes and a mapped original. Arbitrary canonical replacements still require full record review.
 
 Local zig build test api local passed 30/30 steps and 81 tests. Cases include hidden extension changes, preserving extension bytes across UTF-8 length changes, unchanged and oversized edits, HTTP retries across representations and mixed input rejection. No live Firestore calls.
+
+### M8 — reviewer workspace
+
+The HTTPS reader can load pending corrections for an assigned subject on unreviewed PDFs. It withholds candidate text and approval until the corresponding physical PDF page renders. Page changes close the comparison. A successful decision clears the queue. Complex records still require a separate full record comparison.
+
+Local lint, TypeScript, local reader, ingestion comparison and isolated identity browser tests passed. Chromium used a synthetic PDF and simulated authenticated range requests. The test rejected an unavailable page, withheld a complex record and observed exactly one explicit approval. Live authorization remains untested.

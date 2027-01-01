@@ -25,23 +25,85 @@ try {
     requests = 0;
   let state = "incorrect";
   let approved = false;
+  const id = "01900000000070008000000000000001";
+  const book = {
+    document: id,
+    revision: id,
+    title: "Test book",
+    edition: "First",
+    verification: "Unreviewed",
+    requires_original: true,
+    original_available: true,
+  };
+  const base = "/v1/documents/" + id + "/revisions/" + id;
+  let approvals = 0;
+  const pdf = Buffer.from(
+    await Bun.file("tests/integration/quill.pdf").arrayBuffer(),
+  );
   let redirectOrigin = google;
   await page.route("**/*", async (route) => {
     const req = route.request(),
       url = new URL(req.url());
     if (url.origin === origin) {
+      if (url.pathname.startsWith(base + "/")) {
+        assert.equal(req.headers().authorization, "Bearer fixture-token");
+        if (url.pathname === base + "/original") {
+          const end = Number(req.headers().range?.split("-")[1]);
+          assert.equal(req.headers().range, "bytes=0-" + end);
+          return route.fulfill({
+            status: 206,
+            headers: {
+              "Content-Range": "bytes 0-" + end + "/" + pdf.length,
+              ETag: '"original"',
+            },
+            body: pdf.subarray(0, end + 1),
+          });
+        }
+        if (url.pathname === base + "/corrections") {
+          assert.equal(url.searchParams.get("subject"), id);
+          const preview = {
+            current: "Current paragraph",
+            proposed: "Updated paragraph",
+          };
+          return route.fulfill({
+            json: {
+              requires_original: true,
+              next: null,
+              items: [
+                { id, reason: "Verify verb", source_ordinal: 0, preview },
+                { id, source_ordinal: 1, preview: null },
+                {
+                  id,
+                  source_ordinal: 99,
+                  preview: { current: "Invisible", proposed: "Wrong page" },
+                },
+              ],
+            },
+          });
+        }
+        if (url.pathname === base + "/corrections/" + id + "/approve") {
+          assert.equal(req.method(), "POST");
+          assert.equal(req.postData(), null);
+          approvals++;
+          return route.fulfill({ status: 204 });
+        }
+      }
       if (url.pathname === "/v1/documents") {
         requests++;
         assert.equal(req.headers().authorization, "Bearer fixture-token");
         return route.fulfill(
-          approved ? { json: { items: [], next: null } } : { status: 403 },
+          approved ? { json: { items: [book], next: null } } : { status: 403 },
         );
       }
       const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
       if (
-        ["index.html", "bootstrap.js", "style.css", "katex.min.css"].includes(
-          name,
-        )
+        [
+          "index.html",
+          "bootstrap.js",
+          "style.css",
+          "katex.min.css",
+          "pdf.worker.min.mjs",
+        ].includes(name)
       )
         return route.fulfill({ path: root + "/" + name });
     }
@@ -122,12 +184,30 @@ try {
   assert.equal(requests, 1);
   approved = true;
   await signIn();
-  await page.getByText("No books on this page").waitFor();
-  assert.equal(requests, 2);
+  await page.getByRole("button", { name: /Test book/ }).waitFor();
   assert.equal(
     await page.evaluate(() => localStorage.length + sessionStorage.length),
     0,
   );
+  await page.getByRole("button", { name: /Test book/ }).click();
+  await page.locator("quill-original canvas").waitFor();
+  await page.getByText("Review corrections").click();
+  await page.getByLabel("Subject ID").fill(id);
+  await page.getByText("Load queue").click();
+  await page.getByText(/requires full record review/).waitFor();
+  await page.getByText("Review 3 · page 100").click();
+  await page.getByText(/original page must load/).waitFor();
+  assert.equal(await page.getByText("Wrong page").count(), 0);
+  assert.equal(await page.getByText("Approve correction").count(), 0);
+  await page.getByText("Review 1 · page 1", { exact: true }).click();
+  await page.getByText("Current paragraph").waitFor();
+  await page.getByText("Updated paragraph").waitFor();
+  assert.equal(approvals, 0);
+  await page.getByText("Approve correction").click();
+  await page.getByText(/approved for the next rebuild/).waitFor();
+  assert.equal(approvals, 1);
+  assert.equal(await page.getByText("Updated paragraph").count(), 0);
+  assert.equal(requests, 2);
   await page.getByRole("button", { name: "Sign out" }).click();
   await login.waitFor();
   await page.goto(origin + "/?code=sample&state=correct");

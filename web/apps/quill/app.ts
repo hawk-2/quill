@@ -11,6 +11,11 @@ interface Hit {
   node: string;
   source_ordinal: number | null;
 }
+interface Correction extends Hit {
+  id: string;
+  reason: string;
+  preview: { current: string; proposed: string } | null;
+}
 interface Book {
   document: string;
   revision: string;
@@ -104,6 +109,9 @@ class Library extends LitElement {
     super.disconnectedCallback();
   }
   private resetBook() {
+    this.queue = undefined;
+    this.reviewing = undefined;
+    this.subject = "";
     this.paired = false;
     this.comparing = false;
     this.querySelector<OriginalPages>("quill-original")?.close();
@@ -259,11 +267,110 @@ class Library extends LitElement {
     );
   }
   private clearPair() {
+    this.reviewing = undefined;
     if (this.book?.requires_original) {
       this.reader?.close();
       this.paired = false;
       this.requestUpdate();
     }
+  }
+  private queue?: Page<Correction>;
+  private subject = "";
+  private reviewing?: Correction;
+
+  private async loadQueue(subject: string, cursor = "") {
+    this.clearPair();
+    this.queue = undefined;
+    this.subject = subject;
+    const params = new URLSearchParams({ subject });
+    if (cursor) params.set("cursor", cursor);
+    this.queue = await this.api<Page<Correction>>(
+      this.base + "/corrections?" + params,
+    );
+  }
+  private async inspect(item: Correction) {
+    this.clearPair();
+    const book = this.book;
+    const viewer = this.querySelector<OriginalPages>("quill-original");
+    if (
+      !item.preview ||
+      item.source_ordinal === null ||
+      !(await viewer?.displayOrdinal(item.source_ordinal))
+    ) {
+      this.status = "The original page must load before review.";
+      return;
+    }
+    if (book === this.book && this.queue?.items.includes(item))
+      this.reviewing = item;
+  }
+  private async approve(item: Correction) {
+    if (
+      item !== this.reviewing ||
+      !item.preview ||
+      !/^[0-9a-f]{32}$/.test(item.id)
+    )
+      return;
+    await this.api(this.base + "/corrections/" + item.id + "/approve", "POST");
+    this.clearPair();
+    this.queue = undefined;
+    this.status = "Correction approved for the next rebuild.";
+  }
+  private reviews() {
+    const item = this.reviewing;
+    const next = this.queue?.next;
+    return html`<details class="reviews">
+      <summary>Review corrections</summary>
+      <form
+        @submit=${(event: SubmitEvent) => {
+          event.preventDefault();
+          const subject = String(
+            new FormData(event.currentTarget as HTMLFormElement).get("subject"),
+          );
+          void this.run(() => this.loadQueue(subject));
+        }}
+      >
+        <label
+          >Subject ID
+          <input
+            name="subject"
+            required
+            pattern="[0-9a-f]{32}"
+            autocomplete="off"
+        /></label>
+        <button>Load queue</button>
+      </form>
+      ${this.queue?.items.length === 0
+        ? html`<p>No pending corrections on this page.</p>`
+        : nothing}
+      ${this.queue?.items.map((entry, i) =>
+        entry.preview && entry.source_ordinal !== null
+          ? html`<button @click=${() => this.run(() => this.inspect(entry))}>
+              Review ${i + 1} · page ${entry.source_ordinal + 1}
+            </button>`
+          : html`<p>Correction ${i + 1} requires full record review.</p>`,
+      )}
+      ${next
+        ? html`<button
+            @click=${() => this.run(() => this.loadQueue(this.subject, next))}
+          >
+            Next corrections
+          </button>`
+        : nothing}
+      ${item?.preview
+        ? html`<article>
+            <h3>Current text</h3>
+            <p dir="auto">${item.preview.current}</p>
+            <h3>Proposed text</h3>
+            <p dir="auto">${item.preview.proposed}</p>
+            <h3>Reason</h3>
+            <p dir="auto">${item.reason}</p>
+            <button @click=${() => this.run(() => this.approve(item))}>
+              Approve correction
+            </button>
+            <button @click=${() => this.clearPair()}>Close comparison</button>
+          </article>`
+        : nothing}
+    </details>`;
   }
   private async match(hit: Hit) {
     const book = this.book;
@@ -438,6 +545,7 @@ class Library extends LitElement {
                     ></quill-original>`
                   : nothing}
                 <div class="passage">
+                  ${cloud && book.requires_original ? this.reviews() : nothing}
                   ${book.requires_original
                     ? html`<p>
                         Use a printed page or problem number to compare a match

@@ -221,3 +221,19 @@ quill-original section {
     grid-column: 2 / -1;
   }
 }
+.reviews {
+  border-block: 1px solid #deded7;
+  padding: 1rem 0;
+  overflow-wrap: anywhere;
+}
+.reviews summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.reviews input {
+  max-width: 100%;
+}
+.reviews article p {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
