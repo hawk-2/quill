@@ -13,9 +13,10 @@ const Allocator = std.mem.Allocator;
 pub const Plan = struct {
     candidate: Artifact,
     previous: ?Artifact = null,
+    correction_batch: ?q.Hash = null,
 
     pub fn digest(self: Plan, a: Allocator) !q.Hash {
-        const serialized = try std.json.Stringify.valueAlloc(a, self, .{});
+        const serialized = if (self.correction_batch == null) try std.json.Stringify.valueAlloc(a, .{ .candidate = self.candidate, .previous = self.previous }, .{}) else try std.json.Stringify.valueAlloc(a, self, .{});
         defer a.free(serialized);
         return q.hash(serialized);
     }
@@ -37,6 +38,10 @@ fn fetch(store: Store, artifact: Artifact) ![]u8 {
 }
 
 pub fn validate(store: Store, plan: Plan, input: jobs.Input) !void {
+    return validateWithReviews(store, plan, input, null);
+}
+const Reviews = struct { db: @import("../storage/firestore.zig").Firestore, arena: Allocator };
+fn validateWithReviews(store: Store, plan: Plan, input: jobs.Input, reviews: ?Reviews) !void {
     const current = try fetch(store, plan.candidate);
     defer std.heap.page_allocator.free(current);
     const prior = if (plan.previous) |item| try fetch(store, item) else null;
@@ -44,6 +49,15 @@ pub fn validate(store: Store, plan: Plan, input: jobs.Input) !void {
     const scratch = try std.heap.page_allocator.alloc(u8, 128 << 20);
     defer std.heap.page_allocator.free(scratch);
     try q.validate.bound(current, prior, .{ .document = input.document, .revision = input.revision, .source = input.source }, scratch, .{});
+    if (plan.correction_batch) |expected| {
+        const previous = prior orelse return error.InvalidArtifact;
+        const access = reviews orelse return error.ReconciliationRequired;
+        const header = try q.wire.Header.parse(previous, previous.len, .{});
+        const corrections = @import("../storage/corrections.zig").Corrections{ .db = access.db };
+        const batch = try corrections.batch(access.arena, input.document, header.revision) orelse return error.ReconciliationRequired;
+        if (!std.mem.eql(u8, &expected, &batch.digest)) return error.ReconciliationRequired;
+        try @import("../collaboration/rebuild.zig").verify(access.arena, previous, current, batch.decisions, scratch, .{});
+    }
 }
 
 pub const Worker = struct {
@@ -64,10 +78,10 @@ pub const Worker = struct {
         const objects = self.store.objects orelse return error.MissingObjectStore;
         const claimed = try self.store.claimDelivery(a, delivery, self.worker, 900);
         const lease = claimed.lease orelse return error.InvalidJob;
-        validate(objects, plan, claimed.input) catch |err| {
+        validateWithReviews(objects, plan, claimed.input, .{ .db = self.store.db, .arena = a }) catch |err| {
             const reason: jobs.Failure = switch (err) {
                 error.Integrity, error.SourceChanged, error.InvalidArtifact, error.ArtifactLimit, error.InvalidFormat, error.UnresolvedReference, error.Unsupported => .invalid_input,
-                error.OutOfMemory, error.ResourceLimit => .review,
+                error.OutOfMemory, error.ResourceLimit, error.ReconciliationRequired, error.InvalidCorrection, error.StructuralEdit, error.Conflict => .review,
                 else => .transient,
             };
             _ = try self.store.transition(a, delivery.key, .{ .fail = .{ .lease = lease, .reason = reason } });

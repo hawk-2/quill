@@ -464,18 +464,22 @@ fn checkChanges(alloc: Allocator, previous: []const u8, file: []const u8, change
         const right = b.slots[key].?;
         if (left.n != right.n or !std.mem.eql(u8, left.body, right.body)) return error.SourceChanged;
     }
-    var changed: usize = 0;
+    if (changes.len > limits.nodes) return error.ResourceLimit;
+    var pending = std.AutoHashMap(q.Id, *const Change).init(alloc);
+    for (changes) |*change| {
+        const entry = try pending.getOrPut(change.node);
+        if (entry.found_existing) return error.Conflict;
+        entry.value_ptr.* = change;
+    }
     for (prior.reading.items) |id| {
         const old = prior.nodes.get(id).?.record;
         const new = next.nodes.get(id).?.record;
         const before = old.contentHash();
         const after = new.contentHash();
         if (std.mem.eql(u8, &before, &after)) continue;
-        if (changed >= changes.len) return error.ReconciliationRequired;
-        const change = changes[changed];
-        if (!std.mem.eql(u8, &id, &change.node) or !std.mem.eql(u8, &before, &change.before) or !std.mem.eql(u8, &after, &change.after)) return error.ReconciliationRequired;
+        const change = (pending.fetchRemove(id) orelse return error.ReconciliationRequired).value;
+        if (!std.mem.eql(u8, &before, &change.before) or !std.mem.eql(u8, &after, &change.after)) return error.ReconciliationRequired;
         if (old.kind != new.kind or !std.mem.eql(u8, old.children.body, new.children.body)) return error.StructuralEdit;
-        changed += 1;
     }
-    if (changed != changes.len) return error.ReconciliationRequired;
+    if (pending.count() != 0) return error.ReconciliationRequired;
 }

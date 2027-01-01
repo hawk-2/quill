@@ -41,3 +41,22 @@ pub fn corrected(w: *q.writer.Writer, metadata: q.writer.Metadata, inputs: []con
     m.previous = header.revision;
     return pack.corrected(w, m, records, previous, changes, scratch, limits);
 }
+
+/// A Firestore snapshot is sorted by node ID, while a draft is in reading
+/// order. Verify every decision independently of either ordering.
+pub fn verify(a: std.mem.Allocator, previous: []const u8, current: []const u8, decisions: []const Approval, scratch: []u8, limits: q.validate.Limits) !void {
+    if (decisions.len == 0 or decisions.len > limits.nodes) return error.InvalidCorrection;
+    const base = try q.wire.Header.parse(previous, previous.len, limits.layout);
+    const changes = try a.alloc(q.validate.Change, decisions.len);
+    defer a.free(changes);
+    const ends = try a.alloc(u32, limits.run_depth);
+    defer a.free(ends);
+    for (decisions, changes) |decision, *change| {
+        const p = decision.proposal;
+        if (!std.mem.eql(u8, &p.document, &base.document) or !std.mem.eql(u8, &p.revision, &base.revision)) return error.SourceChanged;
+        const record = try p.check(ends);
+        _ = try decision.apply(base.document, record, ends);
+        change.* = .{ .node = p.node, .before = p.before, .after = record.contentHash() };
+    }
+    try q.validate.sameNodes(previous, current, changes, scratch, limits);
+}

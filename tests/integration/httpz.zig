@@ -859,6 +859,12 @@ test "validation worker binds the registered source, revision and predecessor be
     const objects = backend.artifacts.Store{ .context = &fixture, .read = Fixture.read };
     var store = backend.JobStore{ .objects = objects, .db = .{ .project = "quill", .transport = .{ .context = &mock, .send = FirestoreFixture.send } } };
     try t.expectError(error.SourceChanged, backend.validation.validate(objects, .{ .candidate = plan.candidate }, input));
+    const legacy = try std.json.Stringify.valueAlloc(a, .{ .candidate = plan.candidate, .previous = plan.previous }, .{});
+    try t.expectEqual(@import("quilldoc").hash(legacy), input.configuration);
+    var pinned = plan;
+    pinned.correction_batch = .{7} ** 32;
+    try t.expect(!std.mem.eql(u8, &input.configuration, &try pinned.digest(a)));
+    try t.expectError(error.ReconciliationRequired, backend.validation.validate(objects, pinned, input));
     input.source[0] ^= 1;
     try t.expectError(error.SourceChanged, backend.validation.validate(objects, plan, input));
     input.source[0] ^= 1;
@@ -1252,6 +1258,8 @@ test "approved replacements rebuild deterministic immutable revisions with fresh
     const draft = q.writer.Writer{ .allocator = a, .document = ids[0], .revision = ids[8], .output = &output, .directory = &dir };
     writer = draft;
     const bytes = try rebuild.corrected(&writer, metadata, &inputs, previous, &decisions, scratch, .{});
+    try rebuild.verify(a, previous, bytes, &.{ decisions[1], decisions[0] }, scratch, .{});
+    try t.expectError(error.ReconciliationRequired, rebuild.verify(a, previous, bytes, decisions[0..1], scratch, .{}));
     try t.expectEqual(saved, q.hash(previous));
     try q.validate.bound(bytes, previous, .{ .document = ids[0], .revision = ids[8], .source = q.hash("source") }, scratch, .{});
     writer = draft;

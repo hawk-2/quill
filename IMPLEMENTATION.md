@@ -397,3 +397,9 @@ Local zig build test api local wasm passed all 33 steps and 80 tests. A two-edit
 Added a bounded, revision-scoped Firestore query to load immutable approvals in node order. Its digest identifies the complete batch. Activation of a new revision recomputes the digest inside the publication transaction and requires it to match the trusted staged generation. Index-only refreshes leave pending corrections in place. More than 256 approvals for one base require a larger batch implementation and fail closed.
 
 Local zig build test passed 80/80 with a transport fixture checking ordered range bounds, wrong-revision rejection and both mismatched and matching staged digests. No Firestore production credentials were used. Hosted CI and end-to-end cloud publication remain separate checks.
+
+### M6 and M7 — validate the approved content of a draft
+
+A correction_batch in the private validation plan now pins the review set in the job configuration. After verifying object digests and revision bindings, the worker reloads the immutable decisions and checks each changed record against the approved before and after hashes. Missing or divergent decisions require reconciliation. A plan without the review field retains its original digest.
+
+Clean local build of test, validation-worker, api, local and wasm passed 36/36 steps and 80 tests. Checks include legacy configuration compatibility, rejection without a review adapter, unordered approvals and an incomplete approval set. Full Cloud Tasks delivery of a correction batch against GCS and Firestore is unverified. Hosted run 52999057431 for fcf50eb passed both Linux and PDFium jobs before the rebuild changes.
