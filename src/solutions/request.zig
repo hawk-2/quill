@@ -49,3 +49,60 @@ pub const Request = struct {
         return .{ .document = self.document, .revision = self.revision, .source = self.problem.content, .configuration = self.policy, .region = region, .stage = .solution, .parser_versions = "quilldoc-v1", .schema_version = 1, .model_policy = "solution-v1" };
     }
 };
+
+/// Resolve a complete problem from a validated, authorized revision. The
+/// caller owns dependency storage. Subparts are included in their parent
+/// problem so a request never silently loses shared instructions.
+pub fn resolve(query: *q.query.Query, problem: q.Id, scope: Scope, policy: q.Hash, storage: []Reference) !Request {
+    const exercise = try query.exercise(problem);
+    if (exercise.statement.kind != .problem) return error.ParentProblemRequired;
+    var deps = Dependencies{ .problem = problem, .out = storage[0..@min(storage.len, 128)] };
+    for (exercise.instructions) |record| try deps.add(record);
+    for (exercise.descendants) |record| try deps.add(record);
+
+    // Direct references may point outside the problem tree. Capture one
+    // level only. Cross-references can form cycles in valid QuillDoc.
+    for (exercise.instructions) |record| try deps.direct(query, record);
+    try deps.direct(query, exercise.statement);
+    for (exercise.descendants) |record| try deps.direct(query, record);
+    const header = query.reader.header;
+    const result = Request{ .document = header.document, .revision = header.revision, .problem = reference(exercise.statement), .dependencies = deps.out[0..deps.count], .policy = policy, .scope = scope };
+    _ = try result.input();
+    return result;
+}
+
+fn reference(record: q.schema.Record) Reference {
+    return .{ .node = record.id, .content = record.contentHash() };
+}
+
+const Dependencies = struct {
+    problem: q.Id,
+    out: []Reference,
+    count: usize = 0,
+    remaining: usize = 512,
+
+    fn seen(self: *Dependencies, id: q.Id) bool {
+        if (std.mem.eql(u8, &self.problem, &id)) return true;
+        for (self.out[0..self.count]) |ref| if (std.mem.eql(u8, &ref.node, &id)) return true;
+        return false;
+    }
+    fn add(self: *Dependencies, record: q.schema.Record) !void {
+        if (self.seen(record.id)) return;
+        if (self.count == self.out.len) return error.ResourceLimit;
+        self.out[self.count] = reference(record);
+        self.count += 1;
+    }
+    fn capture(self: *Dependencies, query: *q.query.Query, id: q.Id) !void {
+        if (self.remaining == 0) return error.ResourceLimit;
+        self.remaining -= 1;
+        if (!self.seen(id)) try self.add(try query.node(id));
+    }
+    fn direct(self: *Dependencies, query: *q.query.Query, record: q.schema.Record) !void {
+        const fields = try q.schema.Fields.parse(try q.cbor.parse(record.payload), 0x7fffe);
+        if (fields.slots[5]) |refs| {
+            var it = refs.children();
+            while (it.rest.len != 0) try self.capture(query, (try it.next()).body[0..16].*);
+        }
+        if (record.kind == .cross_reference) try self.capture(query, try fields.id(16));
+    }
+};

@@ -445,3 +445,9 @@ Local zig build test api local passed 30/30 steps and 81 tests including access 
 After tool preparation and frozen dependency installation, bun run local builds the native local server, WASM and local web assets, then starts the browser proxy with its own loopback API child. The child receives only the port and local directory settings. A failed API stops the proxy. The existing separate commands remain available.
 
 Ran bun run local with a temporary directory on ports 29183 and 29184. The proxy returned the Quill page and an authenticated Exercise catalog. SIGINT stopped the launcher and API. Chromium passed the local reader and ingestion comparison with the combined launcher, including rebinding the API port after shutdown. Seven integration tests passed with 86 assertions, including startup failure on an invalid catalog. Lint and typecheck passed.
+
+### M6 — solution dependency resolution
+
+Added bounded resolution from an authorized validated revision. The resolver binds a whole problem, shared instructions, descendants including figures and one level of direct references. Record content hashes cover embedded asset IDs. Subparts require their parent problem. Direct references never recursively expand. Caller-owned storage holds at most 128 dependencies with 512 direct references scanned.
+
+The first test used the compressed fixture, which lacks the multipart figure. Switched to the dedicated exercise fixture. Local zig build test passed 24/24 steps and 82 tests including insufficient storage, parent requirements and cache invalidation for each dependency. Scheduler integration and inference remain pending.

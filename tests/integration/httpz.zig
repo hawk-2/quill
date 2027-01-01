@@ -1343,3 +1343,36 @@ test "approved replacements rebuild deterministic immutable revisions with fresh
     changed_metadata.rights = "different";
     try t.expectError(error.SourceChanged, rebuild.corrected(&writer, changed_metadata, &inputs, previous, &decisions, scratch, .{}));
 }
+
+test "solution keys capture shared instructions, both parts and the figure from a pinned edition" {
+    const q = @import("quilldoc");
+    const s = backend.solutions;
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var reader = try q.reader.Reader.open(a, q.reader.Source.bytes(@embedFile("exercise")), .{}, &.{});
+    defer reader.deinit();
+    var query = try q.query.Query.init(&reader, try a.alloc(u8, 1 << 20), try a.alloc(u8, 1 << 20), .{});
+    var id = reader.header.document;
+    id[15] = 6;
+    var refs: [4]s.Reference = undefined;
+    const policy = q.hash("policy");
+    try t.expectError(error.ResourceLimit, s.resolve(&query, id, .hunter, policy, refs[0..3]));
+    const req = try s.resolve(&query, id, .hunter, policy, &refs);
+    try t.expectEqual(4, req.dependencies.len);
+    const exercise = try query.exercise(id);
+    try t.expectEqual(exercise.statement.contentHash(), req.problem.content);
+    try t.expectEqual(exercise.instructions[0].contentHash(), refs[0].content);
+    for (exercise.descendants, refs[1..]) |record, ref| {
+        try t.expectEqual(record.id, ref.node);
+        try t.expectEqual(record.contentHash(), ref.content);
+    }
+    try t.expectError(error.ParentProblemRequired, s.resolve(&query, refs[1].node, .hunter, policy, &refs));
+    const key = try (try req.input()).key();
+    for (&refs) |*ref| {
+        ref.content[0] ^= 1;
+        try t.expect(!std.mem.eql(u8, &key, &try (try req.input()).key()));
+        ref.content[0] ^= 1;
+    }
+}
