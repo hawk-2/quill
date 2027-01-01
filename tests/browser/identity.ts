@@ -1,0 +1,152 @@
+import { chromium } from "playwright-core";
+import assert from "node:assert/strict";
+// No DNS, Google, or GCP traffic. Only the fixture bundle may be used.
+const root = "zig-out/web-fixture";
+const key = "fixture_browser_key_only";
+assert((await Bun.file(root + "/bootstrap.js").text()).includes(key));
+const origin = "https://library.invalid";
+const identity = "https://identitytoolkit.googleapis.com";
+const google = "https://accounts.google.com";
+const browser = await chromium.launch({
+  executablePath: Bun.env.CHROMIUM || "/usr/bin/chromium",
+  args: ["--host-resolver-rules=MAP * ~NOTFOUND"],
+});
+try {
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  page.setDefaultTimeout(6000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const headers = {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Headers": "content-type",
+    "Access-Control-Allow-Methods": "POST",
+  };
+  let exchanges = 0,
+    requests = 0;
+  let state = "incorrect";
+  let approved = false;
+  let redirectOrigin = google;
+  await page.route("**/*", async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.origin === origin) {
+      if (url.pathname === "/v1/documents") {
+        requests++;
+        assert.equal(req.headers().authorization, "Bearer fixture-token");
+        return route.fulfill(
+          approved ? { json: { items: [], next: null } } : { status: 403 },
+        );
+      }
+      const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+      if (
+        ["index.html", "bootstrap.js", "style.css", "katex.min.css"].includes(
+          name,
+        )
+      )
+        return route.fulfill({ path: root + "/" + name });
+    }
+    if (url.origin === identity) {
+      if (req.method() === "OPTIONS")
+        return route.fulfill({ status: 204, headers });
+      assert.equal(req.method(), "POST");
+      assert.equal(url.searchParams.get("key"), key);
+      const body = req.postDataJSON();
+      if (url.pathname === "/v1/accounts:createAuthUri") {
+        assert.deepEqual(body, {
+          providerId: "google.com",
+          authFlowType: "CODE_FLOW",
+          continueUri: origin + "/",
+        });
+        return route.fulfill({
+          headers,
+          json: {
+            authUri:
+              redirectOrigin +
+              "/o/oauth2/v2/auth?" +
+              new URLSearchParams({
+                response_type: "code",
+                state: "correct",
+                redirect_uri: origin + "/",
+              }),
+            sessionId: "session",
+          },
+        });
+      }
+      if (url.pathname === "/v1/accounts:signInWithIdp") {
+        exchanges++;
+        assert.deepEqual(body, {
+          requestUri: origin + "/?code=sample&state=correct",
+          sessionId: "session",
+          returnSecureToken: true,
+          autoCreate: false,
+        });
+        return route.fulfill({
+          headers,
+          json: {
+            idToken: "fixture-token",
+            providerId: "google.com",
+            expiresIn: "3600",
+            refreshToken: "must-not-persist",
+          },
+        });
+      }
+    }
+    if (url.origin === google)
+      return route.fulfill({
+        contentType: "text/html",
+        body:
+          '<a href="' +
+          origin +
+          "/?code=sample&amp;state=" +
+          state +
+          '">Return</a>',
+      });
+    errors.push(url.pathname);
+    return route.abort();
+  });
+  const login = page.getByRole("button", { name: "Sign in with Google" });
+  const signIn = async () => {
+    await login.click();
+    await page.getByText("Return").click();
+  };
+  await page.goto(origin + "/");
+  await login.waitFor();
+  assert.equal(await page.locator("[name=key]").count(), 0);
+  await signIn();
+  await page.getByText(/Google sign-in failed/).waitFor();
+  assert.equal(exchanges, 0);
+  assert.equal(page.url(), origin + "/");
+  state = "correct";
+  await signIn();
+  await page.getByText(/Access denied/).waitFor();
+  assert.equal(requests, 1);
+  approved = true;
+  await signIn();
+  await page.getByText("No books on this page").waitFor();
+  assert.equal(requests, 2);
+  assert.equal(
+    await page.evaluate(() => localStorage.length + sessionStorage.length),
+    0,
+  );
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await login.waitFor();
+  await page.goto(origin + "/?code=sample&state=correct");
+  await page.getByText(/Google sign-in failed/).waitFor();
+  assert.equal(exchanges, 2);
+  await page.goto(origin + "/");
+  await login.waitFor();
+  redirectOrigin = "https://other.invalid";
+  await login.click();
+  await page.waitForFunction(() =>
+    document
+      .querySelector("[role=status]")
+      ?.textContent?.includes("Google sign-in failed"),
+  );
+  assert.equal(page.url(), origin + "/");
+  assert.deepEqual(errors, []);
+  console.log(
+    "Isolated Identity Platform redirect and membership checks passed",
+  );
+} finally {
+  await browser.close();
+}

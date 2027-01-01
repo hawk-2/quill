@@ -415,3 +415,9 @@ Local zig build test api local validation-worker passed all 33 steps and 81 test
 Added paginated pending correction retrieval under the active document revision. Firestore verifies membership, subject assignment and reviewer appointment inside the read transaction. The query checks returned document paths, ordering and proposal scope. It filters self-authored and resolved entries. The API validates the base hash and returns the canonical candidate and physical source ordinal without internal author IDs. Four proposals per page bound read size. Older proposal documents need a partition field backfill if present.
 
 Local zig build test api local passed 30/30 steps and 81 tests. Transport cases cover filtering, cursor use, role revocation, wrong subjects and resolved decisions. Loopback GET checked the empty queue. Live Firestore indexing, reviewer UI and end-to-end review are pending.
+
+### M8 — browser access in both modes
+
+The default build keeps the loopback token flow. A separate HTTPS build uses Identity Platform Google authorization codes and a memory-only ID token. The production build rejected a missing public key and compiled with a fixture key. Removed the generated test output from the production path. Hosted CI passed both jobs at fcf50eb (52999057431).
+
+Local lint, typecheck, isolated Chromium sign-in, local reader, PDF comparison and six Bun integration tests (84 assertions) passed. Simulated responses exercised state mismatch, replay, membership denial, catalog access and logout. Live Google provider configuration, onboarding and GCP hosting remain unverified.

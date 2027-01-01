@@ -1,5 +1,20 @@
 import { cp, mkdir, rm } from "node:fs/promises";
-const outdir = "zig-out/web";
+const fixture = Bun.argv.includes("--identity-fixture");
+const cloud = fixture || Bun.argv.includes("--gcp");
+const key = fixture
+  ? "fixture_browser_key_only"
+  : cloud
+    ? Bun.env.QUILL_WEB_IDENTITY_API_KEY
+    : null;
+if (cloud && (!key || !/^[a-zA-Z0-9_-]{20,128}$/.test(key)))
+  throw Error(
+    "Set QUILL_WEB_IDENTITY_API_KEY to the restricted public browser key",
+  );
+const outdir = fixture
+  ? "zig-out/web-fixture"
+  : cloud
+    ? "zig-out/web-gcp"
+    : "zig-out/web";
 const app = "web/apps/quill";
 const katex = "web/packages/quill-reader/node_modules/katex";
 const pdf = "web/packages/quill-reader/node_modules/pdfjs-dist";
@@ -13,7 +28,10 @@ await Bun.build({
   format: "esm",
   target: "browser",
   minify: true,
-  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+  define: {
+    QUILL_WEB_KEY: JSON.stringify(key),
+    "process.env.NODE_ENV": JSON.stringify("production"),
+  },
 });
 for (const path of [
   app + "/index.html",

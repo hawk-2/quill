@@ -37,12 +37,18 @@ jobs:
           bash native/usearch.sh
           zig build api local dispatch validation-worker test proto epub-test usearch-test pdfium-headers --summary all
           bun run build
+          bun web/build.ts --identity-fixture
           bun run test
           bash native/xapian.sh
           zig build xapian-test --summary all
           bash native/symengine.sh
           zig build symengine-test --summary all
           CHECKS
+      - name: Check browser authentication and the local library
+        run: |
+          export CHROMIUM="$(command -v google-chrome)"
+          bun tests/browser/identity.ts
+          bun tests/browser/reader.ts
   pdfium:
     runs-on: ubuntu-24.04
     timeout-minutes: 60

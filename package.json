@@ -16,7 +16,9 @@
     "build:web": "tsc -p web/apps/quill/node_modules/@hawk2/alula-source/packages/alula/tsconfig.build.json --outDir zig-out/alula && bun web/build.ts",
     "web": "zig build wasm && bun run build:web && bun web/dev.ts",
     "test:browser": "zig build local wasm && bun run build:web && bun tests/browser/reader.ts",
-    "test:browser:pdf": "zig build install ingest local wasm && bun run build:web && bun tests/browser/ingestion.ts"
+    "test:browser:pdf": "zig build install ingest local wasm && bun run build:web && bun tests/browser/ingestion.ts",
+    "build:web:gcp": "zig build wasm && bun run build:web --gcp",
+    "test:browser:identity": "zig build wasm && bun run build:web --identity-fixture && bun tests/browser/identity.ts"
   },
   "devDependencies": {
     "@noble/hashes": "1.8.0",

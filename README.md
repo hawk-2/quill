@@ -127,8 +127,18 @@ Open http://127.0.0.1:5173 and enter the key from `.quill-local/.token`. Use the
 
 Choose Exercise, enter `page 7 problem 1` with the body namespace and select Find. Select text in a single passage and choose Add note. Save an empty note for a private highlight. Use View passage to return to that node. Notes remain on this machine. The reader highlights resolved selections on the current notes page in browsers with CSS Custom Highlight support. Unreviewed text requires a matching original page.
 
-Run `bun run test:browser` with Chromium at /usr/bin/chromium or set CHROMIUM to its executable. This runs an isolated local instance with temporary data. The Bun loopback proxy is for development only. GCP browser sign-in and hosting remain pending.
+Run `bun run test:browser` with Chromium at /usr/bin/chromium or set CHROMIUM to its executable. This runs an isolated local instance with temporary data. The Bun loopback proxy is for development only. For the GCP build, use the browser configuration below.
 
 For an authorized PDF configured as an original in [catalog.json](docs/API.md), choose Compare original to view physical pages alongside a reviewed edition. Unreviewed editions open on the PDF. Search for a page or problem to display an individual mapped match with its source. Unmapped text stays hidden. The current viewer accepts PDFs up to 512 MiB, subject to the local service's smaller 256 MiB limit. Encrypted sources and non-PDF originals are unsupported.
 
 After preparing PDFium and EPUB dependencies, run `bun run test:browser:pdf` to exercise ingestion through the browser. It runs the native worker directly on the repository-owned synthetic Roman numeral PDF, validates its output and opens a temporary authenticated catalog. Use the isolated ingestion launcher for imported documents.
+
+## GCP browser build
+
+With the native toolchain on PATH and Bun dependencies installed, run `QUILL_WEB_IDENTITY_API_KEY=... bun run build:web:gcp` using an HTTP-referrer and API-restricted **public browser key** for the same Identity Platform project as the backend. The browser bundle includes this key. Keep service credentials and the backend key out of the web build.
+
+Serve zig-out/web-gcp on an HTTPS origin with /v1 routed to quill-api. Configure Identity Platform's Google provider and authorize the site's exact origin and root callback URL, including its trailing slash. Allow connections to the same origin and https://identitytoolkit.googleapis.com in the web content security policy. Exclude callback query strings from access logs and analytics. Disable open account creation at the provider and provision identities through approved onboarding. Hunter membership is separately checked by the API on every request.
+
+The Google authorization code flow uses a single-use, ten-minute browser session. The callback clears its URL, checks state and exchanges the response through Identity Platform. The ID token lives in memory until expiry, sign-out or reload. No refresh credential is persisted. Browsers must sign in again after that. No email domain is required.
+
+Run `bun run test:browser:identity` for the isolated Chromium test with simulated provider responses. It uses zig-out/web-fixture and no real accounts. Keep the fixture and the loopback build out of production hosting. Live project configuration and sign-in still need authorized verification.

@@ -1,3 +1,4 @@
+import { cloud, begin, callback, finish } from "./identity";
 import { LitElement, html, nothing } from "lit";
 import "@hawk2/quill-reader";
 import type {
@@ -47,6 +48,26 @@ class Library extends LitElement {
     return this;
   }
   #key = "";
+  private expiry?: number;
+  override connectedCallback() {
+    super.connectedCallback();
+    const response = callback();
+    if (response)
+      void this.run(async () => {
+        const signal = this.active!.signal;
+        const session = await finish(response, signal);
+        signal.throwIfAborted();
+        this.#key = session.token;
+        this.expiry = window.setTimeout(
+          () => this.signOut(),
+          session.seconds * 1000,
+        );
+        await this.fetchCatalog("");
+      });
+  }
+  private googleLogin() {
+    void this.run(() => begin(this.active!.signal));
+  }
   private library?: Page<Book>;
   private book?: Book;
   private comparing = false;
@@ -68,6 +89,7 @@ class Library extends LitElement {
     );
   }
   private signOut() {
+    window.clearTimeout(this.expiry);
     this.active?.abort();
     this.active = undefined;
     this.reader?.close();
@@ -100,7 +122,10 @@ class Library extends LitElement {
       await task();
     } catch (e) {
       if (this.active !== active) return;
-      if (!this.library) this.#key = "";
+      if (!this.library) {
+        this.#key = "";
+        window.clearTimeout(this.expiry);
+      }
       this.status =
         e instanceof Error && e.name === "LibraryError"
           ? e.message
@@ -138,7 +163,9 @@ class Library extends LitElement {
     if (!response.ok) {
       if ([401, 403].includes(response.status)) {
         this.signOut();
-        this.status = "Access denied. Check your key and try again.";
+        this.status = cloud
+          ? "Access denied. An approved Hunter membership is required."
+          : "Access denied. Check your key and try again.";
         this.requestUpdate();
       }
       throw Object.assign(
@@ -159,14 +186,15 @@ class Library extends LitElement {
     return result;
   }
   private catalog(cursor = "") {
-    return this.run(async () => {
-      const page = await this.api<Page<Book>>(
-        "/v1/documents?limit=20" +
-          (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
-      );
-      this.library = page;
-      this.resetBook();
-    });
+    return this.run(() => this.fetchCatalog(cursor));
+  }
+  private async fetchCatalog(cursor: string) {
+    const page = await this.api<Page<Book>>(
+      "/v1/documents?limit=20" +
+        (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+    );
+    this.library = page;
+    this.resetBook();
   }
   private login(event: SubmitEvent) {
     event.preventDefault();
@@ -472,22 +500,31 @@ class Library extends LitElement {
       <div role="status">${this.status || (this.active ? "Loading…" : "")}</div>
       ${this.library
         ? this.workspace()
-        : html`<form class="login" @submit=${this.login}>
-            <small>Local workspace</small>
-            <h1>Open your library</h1>
-            <label
-              >Access key<input
-                name="key"
-                type="password"
-                autocomplete="off"
-                required
-            /></label>
-            <p>
-              Use the key from <code>.quill-local/.token</code> on this
-              computer.
-            </p>
-            <button>Open library →</button>
-          </form>`}`;
+        : cloud
+          ? html`<section class="login">
+              <small>Hunter membership</small>
+              <h1>Open your library</h1>
+              <p>Use the Google account linked to your approved membership.</p>
+              <al-button ?disabled=${!!this.active} @click=${this.googleLogin}
+                >Sign in with Google</al-button
+              >
+            </section>`
+          : html`<form class="login" @submit=${this.login}>
+              <small>Local workspace</small>
+              <h1>Open your library</h1>
+              <label
+                >Access key<input
+                  name="key"
+                  type="password"
+                  autocomplete="off"
+                  required
+              /></label>
+              <p>
+                Use the key from <code>.quill-local/.token</code> on this
+                computer.
+              </p>
+              <button>Open library →</button>
+            </form>`}`;
   }
 }
 customElements.define("quill-app", Library);
