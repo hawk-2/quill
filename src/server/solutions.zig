@@ -1,0 +1,48 @@
+const std = @import("std");
+const q = @import("quilldoc");
+const httpz = @import("httpz");
+const notes = @import("../collaboration/annotations.zig");
+const community = @import("../solutions/community.zig");
+const parseId = @import("app.zig").parseId;
+const View = struct {
+    id: []const u8,
+    mine: bool,
+    created_ms: i64,
+    body: community.Body,
+    authorship: enum { community } = .community,
+    automated: enum { not_run } = .not_run,
+    human: enum { unreviewed } = .unreviewed,
+};
+pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Store, uid: []const u8, publication: @import("../catalog/publication.zig").Publication, req: *httpz.Request, res: *httpz.Response) !void {
+    const a = req.arena;
+    const params = try req.query();
+    const scope = notes.Scope{ .document = publication.document, .revision = publication.revision, .member = q.hash(uid), .visibility = std.meta.stringToEnum(notes.Visibility, params.get("visibility") orelse "private") orelse return error.BadRequest, .class_id = if (params.get("class")) |raw| try parseId(raw) else null };
+    const problem = try parseId(req.param("problem"));
+    var query = try @import("document.zig").open(a, store, publication);
+    defer query.reader.deinit();
+    const target = community.Target.resolve(&query, scope, problem, try a.alloc(@import("../solutions/request.zig").Reference, 128)) catch |err| switch (err) {
+        error.ParentProblemRequired, error.InvalidFormat, error.UnresolvedReference => return error.BadRequest,
+        else => return err,
+    };
+    if (req.method == .PUT) {
+        const raw = req.body() orelse return error.BadRequest;
+        if (raw.len > 65536) return error.BadRequest;
+        const body = std.json.parseFromSliceLeaky(community.Body, a, raw, .{}) catch return error.BadRequest;
+        const item = try community.Revision.submit(target, try parseId(req.param("solution")), body, std.time.milliTimestamp());
+        _ = try api.perform(api.context, a, target, .{ .put = item });
+        res.status = 204;
+        return;
+    }
+    const cursor = if (params.get("cursor")) |raw| try parseId(raw) else null;
+    const items = try api.perform(api.context, a, target, .{ .list = cursor });
+    if (items.len > community.page_size) return error.InvalidResponse;
+    const views = try a.alloc(View, items.len);
+    var last = cursor;
+    for (items, views) |item, *view| {
+        try item.check(target);
+        if (last) |id| if (std.mem.order(u8, &id, &item.id) != .lt) return error.InvalidResponse;
+        last = item.id;
+        view.* = .{ .id = try a.dupe(u8, &std.fmt.bytesToHex(item.id, .lower)), .mine = std.mem.eql(u8, &scope.member, &item.author), .created_ms = item.created_ms, .body = item.body };
+    }
+    try res.json(.{ .items = views, .next = if (views.len == community.page_size) views[views.len - 1].id else null, .requires_original = publication.requiresOriginal(), .problem_hash = &std.fmt.bytesToHex(target.problem.content, .lower) }, .{});
+}

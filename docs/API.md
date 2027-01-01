@@ -161,3 +161,24 @@ The server accepts text changes to paragraphs, headings, problems, subproblems a
 The corrections.partition string joins the compact document, revision and subject UUIDs with underscores. Existing proposals written before this field was added need a trusted backfill from their metadata to appear in the queue.
 
 GET the same corrections collection with `?access=1` to discover the assigned subject and whether the caller currently has a reviewer appointment. Include `&node={id}` for a potential edit. The response includes subject, reviewer, requires_original and edit. The edit is null unless the record supports plain text replacement and has a single matching original page. Otherwise it includes node, before, text and source_ordinal. Keep the matching original visible when editing. The access response grants no permissions. The server checks authorization again for every queue request and write.
+
+## Community solution revisions
+
+Use `/v1/documents/{document}/revisions/{revision}/problems/{problem}/solutions` for a whole problem. A subpart needs its parent problem so shared instructions remain in scope. Omit visibility for private submissions, or select `?visibility=hunter` or `?visibility=class&class={classId}` on the cloud API. The local operator can only use private visibility.
+
+PUT to the collection followed by `/{solutionRevision}` using a fresh compact UUIDv7. Include an explicit assumptions string, which can be empty, and a nonblank final answer. Each of 1–64 steps must have an explanation and justification. Up to 16 hints are optional. The JSON body limit is 64 KiB with a combined 48 KiB of UTF-8 text. Each explanation, justification or answer can use up to 16 KiB. Each hint and the assumptions can use up to 4 KiB.
+
+```json
+{
+  "steps": [
+    {"explanation":"Add 3 to each side of x − 3 = 5.","justification":"Adding the same number preserves equality."}
+  ],
+  "answer":"x = 8",
+  "assumptions":"x is real.",
+  "hints":["Undo the subtraction."]
+}
+```
+
+The service derives the author, timestamp, problem hash and dependency hashes. Identical retries return 204 and retain the original timestamp. A conflicting submission at that ID and scope returns 409. No model or symbolic checker runs on submission. The server stores community revisions in solution_revisions on Firestore or a private per-partition file locally. Local storage allows 128 submissions and 8 MiB per partition.
+
+GET lists four revisions at a time in ID order. Pass next as cursor until null. The response includes problem_hash and requires_original. Keep a required original visible. This endpoint currently lists unreviewed submissions, with no ranking or verification evidence. Treat all text as untrusted. A new document revision gets a separate partition.

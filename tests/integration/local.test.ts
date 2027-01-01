@@ -129,6 +129,55 @@ test("local catalog, authorized WASM reads and persistent operator jobs without 
         });
         const annotations = base + "/annotations";
         const id = "01900000000070008000000000000040";
+        const solutions =
+          base + "/problems/01900000000070008000000000000006/solutions";
+        const revisionUrl = solutions + "/" + id;
+        const submission = {
+          steps: [
+            {
+              explanation: "Count both parts",
+              justification: "Each contributes one",
+            },
+          ],
+          answer: "Two",
+          assumptions: "Each part counts once",
+          hints: ["Count A and B"],
+        };
+        const submit = (value: unknown, path = revisionUrl) =>
+          fetch(path, { method: "PUT", headers, body: JSON.stringify(value) });
+        if (!restart) {
+          expect((await submit({ ...submission, steps: [] })).status).toBe(400);
+          expect(
+            (await submit({ ...submission, human: "verified" })).status,
+          ).toBe(400);
+          expect(
+            (await submit(submission, revisionUrl + "?visibility=hunter"))
+              .status,
+          ).toBe(403);
+          expect((await submit(submission)).status).toBe(204);
+        }
+        expect((await submit(submission)).status).toBe(204);
+        expect(
+          (await submit({ ...submission, answer: "Different" })).status,
+        ).toBe(409);
+        const listed = await fetch(solutions, { headers });
+        expect(listed.status).toBe(200);
+        expect(await listed.json()).toMatchObject({
+          items: [
+            {
+              id,
+              mine: true,
+              body: submission,
+              authorship: "community",
+              human: "unreviewed",
+              automated: "not_run",
+            },
+          ],
+          next: null,
+        });
+        expect(
+          await (await fetch(solutions + "?cursor=" + id, { headers })).json(),
+        ).toMatchObject({ items: [] });
         const selection = {
           node: "01900000000070008000000000000006",
           start: 0,

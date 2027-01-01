@@ -1,0 +1,100 @@
+//! Immutable community submissions. Authentication supplies the author.
+//! A verifier can attach evidence later without changing these bytes.
+const std = @import("std");
+const q = @import("quilldoc");
+const request = @import("request.zig");
+const notes = @import("../collaboration/annotations.zig");
+const equal = std.mem.eql;
+
+pub const Step = struct { explanation: []const u8, justification: []const u8 };
+pub const Body = struct {
+    steps: []const Step,
+    answer: []const u8,
+    assumptions: []const u8,
+    hints: []const []const u8 = &.{},
+
+    pub fn check(self: Body) !void {
+        if (self.steps.len == 0 or self.steps.len > 64 or self.hints.len > 16) return error.InvalidSolution;
+        var left: usize = 48 * 1024;
+        try checkText(self.answer, 16384, &left);
+        if (self.assumptions.len != 0) try checkText(self.assumptions, 4096, &left);
+        for (self.steps) |step| {
+            try checkText(step.explanation, 16384, &left);
+            try checkText(step.justification, 16384, &left);
+        }
+        for (self.hints) |hint| try checkText(hint, 4096, &left);
+    }
+};
+fn checkText(text: []const u8, limit: usize, left: *usize) !void {
+    if (text.len > @min(limit, left.*) or std.mem.trim(u8, text, " \t\r\n").len == 0 or !std.unicode.utf8ValidateSlice(text)) return error.InvalidSolution;
+    left.* -= text.len;
+}
+
+pub const Target = struct {
+    scope: notes.Scope,
+    problem: request.Reference,
+    dependencies: []const request.Reference,
+
+    fn audience(scope: notes.Scope) !request.Scope {
+        _ = try scope.partition();
+        return switch (scope.visibility) {
+            .private => .{ .private = scope.member },
+            .hunter => .hunter,
+            .class => .{ .class = scope.class_id.? },
+        };
+    }
+
+    pub fn resolve(query: *q.query.Query, scope: notes.Scope, id: q.Id, refs: []request.Reference) !Target {
+        const req = try request.resolve(query, id, try audience(scope), policy(), refs);
+        if (!equal(u8, &scope.document, &req.document) or !equal(u8, &scope.revision, &req.revision)) return error.SourceChanged;
+        return .{ .scope = scope, .problem = req.problem, .dependencies = req.dependencies };
+    }
+
+    fn policy() q.Hash {
+        return q.hash("quill/community-solutions/v1");
+    }
+
+    pub fn partition(self: Target) !q.Hash {
+        const req = request.Request{ .document = self.scope.document, .revision = self.scope.revision, .problem = self.problem, .dependencies = self.dependencies, .policy = policy(), .scope = try audience(self.scope) };
+        return (try req.input()).key();
+    }
+};
+
+pub const Revision = struct {
+    id: q.Id,
+    document: q.Id,
+    revision: q.Id,
+    problem: request.Reference,
+    dependencies: []const request.Reference,
+    author: q.Hash,
+    partition: q.Hash,
+    created_ms: i64,
+    body: Body,
+
+    pub fn submit(target: Target, id: q.Id, body: Body, now: i64) !Revision {
+        const item = Revision{ .id = id, .document = target.scope.document, .revision = target.scope.revision, .problem = target.problem, .dependencies = target.dependencies, .author = target.scope.member, .partition = try target.partition(), .created_ms = now, .body = body };
+        try item.check(target);
+        return item;
+    }
+
+    pub fn check(self: Revision, target: Target) !void {
+        if (!q.validId(self.id) or self.created_ms <= 0 or std.mem.allEqual(u8, &self.author, 0)) return error.InvalidSolution;
+        if (!equal(u8, &self.partition, &try target.partition()) or !equal(u8, &self.document, &target.scope.document) or !equal(u8, &self.revision, &target.scope.revision) or !std.meta.eql(self.problem, target.problem) or self.dependencies.len != target.dependencies.len) return error.SourceChanged;
+        for (self.dependencies, target.dependencies) |saved, current| if (!std.meta.eql(saved, current)) return error.SourceChanged;
+        if (target.scope.visibility == .private and !equal(u8, &self.author, &target.scope.member)) return error.Forbidden;
+        try self.body.check();
+    }
+
+    pub fn retry(self: Revision, a: std.mem.Allocator, other: Revision) !void {
+        var candidate = other;
+        candidate.created_ms = self.created_ms;
+        const old = try std.json.Stringify.valueAlloc(a, self, .{});
+        defer a.free(old);
+        const new = try std.json.Stringify.valueAlloc(a, candidate, .{});
+        defer a.free(new);
+        if (!equal(u8, old, new)) return error.Conflict;
+    }
+};
+pub const page_size = 4;
+pub const Action = union(enum) { put: Revision, list: ?q.Id };
+pub const Api = struct { context: *anyopaque, perform: *const fn (*anyopaque, std.mem.Allocator, Target, Action) anyerror![]const Revision };

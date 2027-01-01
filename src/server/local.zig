@@ -55,6 +55,51 @@ const Local = struct {
     const Definition = struct { input: backend.jobs.Input, max_attempts: u16 };
 
     const notes = backend.annotations;
+    const community = backend.community;
+    fn solutions(ctx: *anyopaque, a: Allocator, target: community.Target, action: community.Action) ![]const community.Revision {
+        const self = get(ctx);
+        if (target.scope.visibility != .private or !std.mem.eql(u8, &target.scope.member, &q.hash("local-operator"))) return error.Forbidden;
+        self.guard.lock();
+        defer self.guard.unlock();
+        const path = try std.fmt.allocPrint(a, ".solutions-{s}.json", .{std.fmt.bytesToHex(try target.partition(), .lower)});
+        const raw = self.dir.readFileAlloc(a, path, 8 << 20) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+        const items = if (raw) |json| try std.json.parseFromSliceLeaky([]community.Revision, a, json, .{}) else &.{};
+        if (items.len > 128) return error.ResourceLimit;
+        var last: q.Id = .{0} ** 16;
+        for (items) |item| {
+            try item.check(target);
+            if (std.mem.order(u8, &last, &item.id) != .lt) return error.InvalidSolution;
+            last = item.id;
+        }
+        const id = switch (action) {
+            .list => |after| after orelse .{0} ** 16,
+            .put => |item| item.id,
+        };
+        var i: usize = 0;
+        while (i < items.len and std.mem.order(u8, &items[i].id, &id) == .lt) i += 1;
+        const exists = i < items.len and std.mem.eql(u8, &items[i].id, &id);
+        if (action == .list) {
+            if (exists) i += 1;
+            return items[i..@min(items.len, i + community.page_size)];
+        }
+        try action.put.check(target);
+        if (exists) {
+            try items[i].retry(a, action.put);
+            return &.{};
+        }
+        if (items.len >= 128) return error.ResourceLimit;
+        const updated = try a.alloc(community.Revision, items.len + 1);
+        @memcpy(updated[0..i], items[0..i]);
+        updated[i] = action.put;
+        @memcpy(updated[i + 1 ..], items[i..]);
+        const json = try std.json.Stringify.valueAlloc(a, updated, .{});
+        if (json.len > 8 << 20) return error.ResourceLimit;
+        try write(self.dir, path, json);
+        return &.{};
+    }
     fn annotations(ctx: *anyopaque, a: Allocator, scope: notes.Scope, action: notes.Action) ![]const notes.Note {
         const self = get(ctx);
         if (scope.visibility != .private or !std.mem.eql(u8, &scope.member, &q.hash("local-operator"))) return error.Forbidden;
@@ -259,6 +304,7 @@ pub fn main() !void {
     }
     try write(dir, ".token", &local.token);
     var app = backend.App{
+        .solutions = .{ .context = &local, .perform = Local.solutions },
         .annotations = .{ .context = &local, .perform = Local.annotations },
         .jobs = .{ .context = &local, .perform = Local.job },
         .authority = .{ .local_only = true, .context = &local, .verify = Local.verify, .membership = Local.member },

@@ -25,6 +25,7 @@ pub const App = struct {
     max_range: usize,
     jobs: ?jobs_api.Api = null,
     accounts: ?@import("../auth/accounts.zig").Api = null,
+    solutions: ?@import("../solutions/community.zig").Api = null,
     annotations: ?@import("../collaboration/annotations.zig").Api = null,
     corrections: ?@import("../storage/corrections.zig").Corrections = null,
 
@@ -124,6 +125,9 @@ pub const App = struct {
         const changes = "/v1/documents/:document/revisions/:revision/corrections/:correction";
         router.put(changes, correction, .{});
         router.post(changes ++ "/approve", correction, .{});
+        const answers = "/v1/documents/:document/revisions/:revision/problems/:problem/solutions";
+        router.get(answers, solution, .{});
+        router.put(answers ++ "/:solution", solution, .{});
         const notes = "/v1/documents/:document/revisions/:revision/annotations";
         router.get(notes, annotation, .{});
         router.put(notes ++ "/:annotation", annotation, .{});
@@ -135,6 +139,9 @@ pub const App = struct {
 
     fn correction(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
         self.serve(req, res, .corrections) catch |err| try failure(res, err);
+    }
+    fn solution(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        self.serve(req, res, .solutions) catch |err| try failure(res, err);
     }
     fn annotation(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
         self.serve(req, res, .annotations) catch |err| try failure(res, err);
@@ -152,7 +159,7 @@ pub const App = struct {
         self.serve(req, res, .original) catch |err| try failure(res, err);
     }
 
-    fn serve(self: *App, req: *httpz.Request, res: *httpz.Response, kind: enum { metadata, content, original, search, annotations, corrections }) !void {
+    fn serve(self: *App, req: *httpz.Request, res: *httpz.Response, kind: enum { metadata, content, original, search, annotations, solutions, corrections }) !void {
         res.header("Cache-Control", "private, no-store, no-transform");
         res.header("X-Content-Type-Options", "nosniff");
         const principal = try self.authority.authenticate(req.arena, req.header("authorization"), std.time.timestamp());
@@ -176,6 +183,7 @@ pub const App = struct {
         const revision = try parseId(req.param("revision"));
         if (!std.mem.eql(u8, &revision, &publication.revision)) return error.SourceChanged;
         if (kind == .corrections) return @import("corrections.zig").serve(self.corrections orelse return error.NotFound, self.objects, principal.uid, publication, req, res);
+        if (kind == .solutions) return @import("solutions.zig").serve(self.solutions orelse return error.NotFound, self.objects, principal.uid, publication, req, res);
         if (kind == .annotations) return @import("annotations.zig").serve(self.annotations orelse return error.NotFound, self.objects, principal.uid, publication, req, res);
         if (kind == .search) return @import("search.zig").resolve(self.objects, publication, req, res);
         const artifact = if (kind == .original) blk: {
@@ -212,7 +220,7 @@ pub fn parseId(input: ?[]const u8) !q.Id {
 
 fn failure(res: *httpz.Response, err: anyerror) !void {
     const status: u16 = switch (err) {
-        error.BadRequest, error.InvalidAnchor, error.InvalidAnnotation, error.InvalidCorrection, error.StructuralEdit => 400,
+        error.BadRequest, error.InvalidSolution, error.InvalidAnchor, error.InvalidAnnotation, error.InvalidCorrection, error.StructuralEdit => 400,
         error.Unauthorized => 401,
         error.Forbidden => 403,
         error.NotFound => 404,

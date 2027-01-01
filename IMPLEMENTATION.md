@@ -461,3 +461,9 @@ Hosted run 53165986128 passed PDFium. Linux failed during preparation after four
 The cloud notebook opens privately for each reviewed book. Readers can select Hunter or a class by compact ID. Loading, paging, writing and deleting use the selected scope. The composer locks the audience while drafting and names it on the submit button. The single-operator browser keeps private notes.
 
 Local lint, typecheck and reader passed. Isolated Chromium exercised private, Hunter and class lists, class submission and returning to a private view using mocked authenticated endpoints. Live class lookup and Firestore deployment remain open.
+
+### M7 — immutable community solutions
+
+Added revision-scoped PUT and paged GET for authored steps, justifications, final answer, assumptions and hints. The server captures the author and derives the dependency set from the pinned problem. Shared Firestore helpers recheck active publication, membership and optional class grants. Create-only writes permit exact retries. Local storage is private, bounded per problem and atomically replaced. Unreviewed contributions publish without automated checks.
+
+A clean build before this change passed 36/36 steps and 82 tests. After integration zig build test api local passed 30/30 steps and 82 tests. Firestore transport tests exercised revocation, author mismatch, idempotency, conflicts and wrong partitions. Seven Bun integration tests passed with 100 assertions, including private submission across restarts, invalid inputs and forged status rejection. No live GCP writes. Verification evidence, moderation, ranking and generated solution publication are pending.

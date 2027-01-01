@@ -986,7 +986,7 @@ test "annotation partitions prevent private leakage and enforce active class mem
                 if (self.saved) |doc| if (self.wrong_partition or std.mem.eql(u8, p, doc.fields.partition.stringValue)) return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, .{.{ .document = doc }}, .{}) };
                 return .{ .status = 200, .body = "[]" };
             }
-            if (std.mem.indexOf(u8, r.path, "/annotations/") != null) {
+            if (std.mem.indexOf(u8, r.path, "/annotations/") != null or std.mem.indexOf(u8, r.path, "/solution_revisions/") != null) {
                 if (self.saved) |doc| if (std.mem.startsWith(u8, r.path[4..], doc.name)) return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, doc, .{}) };
                 return .{ .status = 404, .body = "" };
             }
@@ -1034,6 +1034,37 @@ test "annotation partitions prevent private leakage and enforce active class mem
         _ = try api.perform(api.context, a, author, .{ .remove = note.id });
         mock.base.in_class = false;
     }
+    // The same scope and membership checks protect immutable solution revisions.
+    var solutions = backend.Solutions{ .db = adapter.db };
+    const service = solutions.api();
+    const community = backend.community;
+    var target = community.Target{ .scope = author, .problem = .{ .node = doc, .content = .{3} ** 32 }, .dependencies = &.{} };
+    target.scope.visibility = .class;
+    target.scope.class_id = doc;
+    const submission = try community.Revision.submit(target, doc, .{ .steps = &.{.{ .explanation = "Count", .justification = "Disjoint sets" }}, .assumptions = "Finite", .answer = "Two" }, 42);
+    try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .put = submission }));
+    mock.base.in_class = true;
+    const prior = mock.base.commits;
+    _ = try service.perform(service.context, a, target, .{ .put = submission });
+    var retry = submission;
+    retry.created_ms = 43;
+    _ = try service.perform(service.context, a, target, .{ .put = retry });
+    try t.expectEqual(prior + 1, mock.base.commits);
+    retry.body.answer = "Changed";
+    try t.expectError(error.Conflict, service.perform(service.context, a, target, .{ .put = retry }));
+    target.scope.member = peer.member;
+    try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .put = submission }));
+    const page = try service.perform(service.context, a, target, .{ .list = null });
+    try t.expectEqual(1, page.len);
+    try t.expectEqual(42, page[0].created_ms);
+    try t.expectEqualStrings("Two", page[0].body.answer);
+    mock.base.in_class = false;
+    try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .list = null }));
+    target.scope.visibility = .hunter;
+    target.scope.class_id = null;
+    try t.expectEqual(0, (try service.perform(service.context, a, target, .{ .list = null })).len);
+    mock.wrong_partition = true;
+    try t.expectError(error.SourceChanged, service.perform(service.context, a, target, .{ .list = null }));
 }
 
 test "approved corrections survive retries and require reconciliation after divergent extraction" {
