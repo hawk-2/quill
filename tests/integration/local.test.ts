@@ -194,3 +194,34 @@ test("local catalog, authorized WASM reads and persistent operator jobs without 
     rmSync(root, { recursive: true });
   }
 }, 15000);
+
+test("combined launcher closes the browser port after a bad catalog", async () => {
+  const root = mkdtempSync(join(tmpdir(), "quill-bad-catalog-"));
+  const bind = (port = 0) =>
+    Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response() });
+  try {
+    await Bun.write(join(root, "catalog.json"), "invalid");
+    const api = bind(),
+      ui = bind();
+    const env = {
+      QUILL_LOCAL_DIR: root,
+      PORT: String(api.port),
+      WEB_PORT: String(ui.port),
+    };
+    await Promise.all([api.stop(true), ui.stop(true)]);
+    const child = Bun.spawn([process.execPath, "web/dev.ts", "--local"], {
+      env,
+      stderr: "pipe",
+      stdout: "ignore",
+    });
+    try {
+      expect(await child.exited).not.toBe(0);
+      expect(await new Response(child.stderr).text()).toContain("SyntaxError");
+      await bind(Number(env.WEB_PORT)).stop(true);
+    } finally {
+      if (child.exitCode === null) child.kill();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

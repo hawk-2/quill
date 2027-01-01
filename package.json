@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "dev": "zig build dev",
+    "local": "zig build local wasm && bun run build:web && bun web/dev.ts --local",
     "format": "zig fmt src tests build.zig build.zig.zon && prettier --write package.json web benchmarks/*.ts tests/**/*.ts tsconfig.json",
     "lint": "zig fmt --check src tests build.zig build.zig.zon && prettier --check package.json web benchmarks/*.ts tests/**/*.ts tsconfig.json",
     "typecheck": "tsc --noEmit",

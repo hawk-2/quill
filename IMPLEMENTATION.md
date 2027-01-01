@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-The initial mandate through M2 is implemented. Linux x86_64 and Bun checks passed locally and on GitHub Actions at 816bfa0. Browser and mobile validation, CDN compatibility, representative performance comparisons and distribution clearance remain open. M3 deterministic ingestion is the next milestone. The chronological entries below record earlier checkpoints.
+The initial M0–M2 implementation passed Linux x86_64 and Bun checks locally and on GitHub Actions at 816bfa0. M3–M8 have partial implementations, including deterministic ingestion, retrieval libraries, authenticated local and cloud APIs, inference controls and a browser reader. M9 remains open. See the chronological entries below for verification evidence and limitations. Live GCP verification, representative performance comparisons and release licensing remain open.
 
 ## Baseline and dependency order
 
@@ -439,3 +439,9 @@ Local lint, TypeScript, local reader, ingestion comparison and isolated identity
 The access query discovers the subject from Firestore, checks current appointment status and returns eligible text and its base hash on request. The browser binds the draft to the displayed match and source page, reuses the proposal ID during retries and discards the form on page changes. Reviewers no longer need to enter subject identifiers.
 
 Local zig build test api local passed 30/30 steps and 81 tests including access discovery and invalid parameter checks. TypeScript and the isolated Chromium test passed. The browser decoded a compressed fixture via WASM, paired it with a synthetic PDF, submitted a text correction and reviewed a separate fixture proposal. The test intercepts authentication, mapping and persistence. No live cloud verification.
+
+### Local runtime — single command
+
+After tool preparation and frozen dependency installation, bun run local builds the native local server, WASM and local web assets, then starts the browser proxy with its own loopback API child. The child receives only the port and local directory settings. A failed API stops the proxy. The existing separate commands remain available.
+
+Ran bun run local with a temporary directory on ports 29183 and 29184. The proxy returned the Quill page and an authenticated Exercise catalog. SIGINT stopped the launcher and API. Chromium passed the local reader and ingestion comparison with the combined launcher, including rebinding the API port after shutdown. Seven integration tests passed with 86 assertions, including startup failure on an invalid catalog. Lint and typecheck passed.

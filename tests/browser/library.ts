@@ -26,8 +26,7 @@ export async function library(
     };
     await a.stop(true);
     await b.stop(true);
-    const api = Bun.spawn(["./zig-out/bin/quill-local"], { env });
-    const web = Bun.spawn([process.execPath, "web/dev.ts"], { env });
+    const web = Bun.spawn([process.execPath, "web/dev.ts", "--local"], { env });
     try {
       const browser = await chromium.launch({
         executablePath: Bun.env.CHROMIUM || "/usr/bin/chromium",
@@ -54,9 +53,14 @@ export async function library(
         await browser.close();
       }
     } finally {
-      api.kill();
       web.kill();
-      await Promise.all([api.exited, web.exited]);
+      assert.equal(await web.exited, 0);
+      const probe = Bun.serve({
+        hostname: "127.0.0.1",
+        port: Number(env.PORT),
+        fetch: () => new Response(),
+      });
+      await probe.stop(true);
     }
   } finally {
     await rm(root, { recursive: true, force: true });

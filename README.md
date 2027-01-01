@@ -115,13 +115,15 @@ For GCP, build with `zig build api` and run `zig-out/bin/quill-api` with an atta
 
 ## Read locally
 
-Start the API with `bun run dev`. In a second terminal from the checkout root, run
+After preparing native dependencies, run the following from the checkout root.
 
 ```sh
 export PATH="$PWD/.tools:$PATH"
 bun install --frozen-lockfile
-bun run web
+bun run local
 ```
+
+This builds and starts the loopback API and browser together. Ctrl+C stops both. For separate terminals, use `bun run dev` for the API and `bun run web` for the browser.
 
 Open http://127.0.0.1:5173 and enter the key from `.quill-local/.token`. Use the same PORT in both terminals if you changed the API port. WEB_PORT changes the browser port. Keep both ports private. Restarting the API rotates the key. The browser keeps it in memory until sign-out or reload. No GCP account or billable inference is needed for local reading.
 

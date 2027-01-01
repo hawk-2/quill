@@ -17,7 +17,7 @@ const headers = {
   "Content-Security-Policy":
     "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 };
-Bun.serve({
+const server = Bun.serve({
   hostname: "127.0.0.1",
   port: ui,
   maxRequestBodySize: 16384,
@@ -77,3 +77,31 @@ Bun.serve({
   },
 });
 console.log("Quill available at " + origin);
+
+if (Bun.argv.includes("--local")) {
+  // Bind the UI first so a port conflict never launches a background API.
+  const child = Bun.spawn(["./zig-out/bin/quill-local"], {
+    env: {
+      PORT: String(api),
+      QUILL_LOCAL_DIR: Bun.env.QUILL_LOCAL_DIR ?? ".quill-local",
+    },
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  let stopping = false;
+  function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    void server.stop(true);
+    child.kill("SIGTERM");
+  }
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+  const code = await child.exited;
+  if (!stopping) {
+    await server.stop(true);
+    process.exitCode = code || 1;
+  }
+  process.off("SIGTERM", shutdown);
+  process.off("SIGINT", shutdown);
+}
