@@ -40,6 +40,7 @@ try {
   const node = id.slice(0, -2) + "05",
     before = "a".repeat(64);
   let submitted = 0;
+  let shared = 0;
   const content = Buffer.from(
     await Bun.file("tests/conformance/compressed.quilldoc").arrayBuffer(),
   );
@@ -53,6 +54,40 @@ try {
     if (url.origin === origin) {
       if (url.pathname.startsWith(base + "/")) {
         assert.equal(req.headers().authorization, "Bearer fixture-token");
+        if (
+          url.pathname === base + "/annotations" ||
+          url.pathname.startsWith(base + "/annotations/")
+        ) {
+          const scope = url.searchParams.get("visibility") ?? "private";
+          assert.equal(
+            url.searchParams.get("class"),
+            scope === "class" ? id : null,
+          );
+          if (req.method() === "PUT") {
+            assert.equal(scope, "class");
+            const body = req.postDataJSON();
+            assert.equal(body.text, "Study together");
+            assert.equal(body.node, id.slice(0, -2) + "06");
+            shared++;
+            return route.fulfill({ status: 204 });
+          }
+          assert.equal(req.method(), "GET");
+          const text =
+            scope === "private"
+              ? "Only my note"
+              : scope === "hunter"
+                ? "All members"
+                : shared
+                  ? "Study together"
+                  : "Class discussion";
+          return route.fulfill({
+            json: {
+              items: [{ id, mine: !!shared, node: null, text }],
+              next: null,
+              requires_original: false,
+            },
+          });
+        }
         if (url.pathname === base + "/search") {
           return route.fulfill({
             json: {
@@ -278,6 +313,37 @@ try {
   assert.equal(approvals, 1);
   assert.equal(await page.getByText("Updated paragraph").count(), 0);
   assert.equal(requests, 2);
+  book.requires_original = false;
+  book.verification = "verified";
+  await page.getByText("Refresh library").click();
+  await page.getByText("Choose a book").waitFor();
+  await page.getByRole("button", { name: /Test book/ }).click();
+  await page.getByText("Only my note").waitFor();
+  await page.getByRole("button", { name: "Hunter", exact: true }).click();
+  await page.getByText("All members").waitFor();
+  assert.equal(await page.getByText("Only my note").count(), 0);
+  await page.getByLabel("Class ID").fill(id);
+  await page.getByText("View class notes").click();
+  await page.getByText("Class discussion").waitFor();
+  const passage = page.locator('span[data-node$="000006"]');
+  await passage.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(
+      Array.from(el.childNodes).find((n) => n.nodeType === 3)!,
+    );
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  });
+  await page.getByRole("button", { name: "Add note" }).click();
+  await page.getByLabel("Shared note").fill("Study together");
+  assert.equal(await page.getByText("Only me").count(), 0);
+  assert.equal(shared, 0);
+  await page.getByText("Share with class").click();
+  await page.getByText("Study together").waitFor();
+  assert.equal(shared, 1);
+  await page.getByText("Only me").click();
+  await page.getByText("Only my note").waitFor();
+  assert.equal(await page.getByText("Study together").count(), 0);
   await page.getByRole("button", { name: "Sign out" }).click();
   await login.waitFor();
   await page.goto(origin + "/?code=sample&state=correct");

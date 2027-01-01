@@ -455,3 +455,9 @@ The first test used the compressed fixture, which lacks the multipart figure. Sw
 ### M0 — GNU source availability
 
 Hosted run 53165986128 passed PDFium. Linux failed during preparation after four connection timeouts to ftp.gnu.org for m4. Added the kernel.org GNU mirror for m4 and GMP with the original host as fallback and a 15-second connection timeout. The archive versions and required hashes are unchanged. Both mirror downloads matched their pins. bash -n passed for both scripts. A local two-source test rejected an incorrect archive then accepted the exact pinned bytes.
+
+### M8 — notebook audiences
+
+The cloud notebook opens privately for each reviewed book. Readers can select Hunter or a class by compact ID. Loading, paging, writing and deleting use the selected scope. The composer locks the audience while drafting and names it on the submit button. The single-operator browser keeps private notes.
+
+Local lint, typecheck and reader passed. Isolated Chromium exercised private, Hunter and class lists, class submission and returning to a private view using mocked authenticated endpoints. Live class lookup and Firestore deployment remain open.

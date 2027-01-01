@@ -120,6 +120,8 @@ class Library extends LitElement {
     super.disconnectedCallback();
   }
   private resetBook() {
+    this.audience = "private";
+    this.classId = "";
     this.matched = undefined;
     this.draft = undefined;
     this.queue = undefined;
@@ -272,12 +274,66 @@ class Library extends LitElement {
     await this.updateComplete;
     if (this.comparing) this.openSource();
   }
-  private async loadNotes(cursor = "") {
-    this.notes = await this.api<Page<Note>>(
+  private audience: "private" | "hunter" | "class" = "private";
+  private classId = "";
+  private annotations(id = "", cursor = "") {
+    const params = new URLSearchParams();
+    if (this.audience !== "private") params.set("visibility", this.audience);
+    if (this.audience === "class") params.set("class", this.classId);
+    if (cursor) params.set("cursor", cursor);
+    return (
       this.base +
-        "/annotations" +
-        (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+      "/annotations" +
+      (id ? "/" + id : "") +
+      (params.size ? "?" + params : "")
     );
+  }
+  private async loadNotes(cursor = "") {
+    this.notes = await this.api<Page<Note>>(this.annotations("", cursor));
+  }
+  private showNotes(audience: "private" | "hunter" | "class", classId = "") {
+    if (this.anchor) return;
+    void this.run(async () => {
+      this.notes = undefined;
+      this.audience = audience;
+      this.classId = classId;
+      this.requestUpdate();
+      await this.loadNotes();
+    });
+  }
+  private scopes() {
+    if (!cloud || this.anchor) return nothing;
+    return html`<div class="scopes">
+      <button
+        aria-pressed=${this.audience === "private"}
+        @click=${() => this.showNotes("private")}
+      >
+        Only me
+      </button>
+      <button
+        aria-pressed=${this.audience === "hunter"}
+        @click=${() => this.showNotes("hunter")}
+      >
+        Hunter
+      </button>
+      <form
+        @submit=${(event: SubmitEvent) => {
+          event.preventDefault();
+          const fields = new FormData(event.currentTarget as HTMLFormElement);
+          this.showNotes("class", String(fields.get("class")));
+        }}
+      >
+        <input
+          aria-label="Class ID"
+          name="class"
+          placeholder="Class ID"
+          pattern="[0-9a-f]{32}"
+          required
+          autocomplete="off"
+        />
+        <button>View class notes</button>
+      </form>
+    </div>`;
   }
   private clearPair() {
     this.matched = undefined;
@@ -498,6 +554,7 @@ class Library extends LitElement {
     });
   }
   private capture() {
+    if (this.active || !this.notes) return;
     const selection = this.reader?.selection();
     if (!selection) {
       this.status = "Select text within one passage first.";
@@ -518,32 +575,53 @@ class Library extends LitElement {
     ).trim();
     void this.run(async () => {
       if (!this.anchor) return;
-      await this.api(this.base + "/annotations/" + uuid(), "PUT", {
+      await this.api(this.annotations(uuid()), "PUT", {
         ...this.anchor,
         text: text || undefined,
       });
       this.anchor = undefined;
       await this.loadNotes();
-      this.status = "Saved privately.";
+      this.status =
+        this.audience === "private"
+          ? "Saved privately."
+          : "Shared with " +
+            (this.audience === "hunter" ? "Hunter." : "your class.");
     });
   }
   private removeNote(id: string) {
     return this.run(async () => {
-      await this.api(this.base + "/annotations/" + id, "DELETE");
+      await this.api(this.annotations(id), "DELETE");
       await this.loadNotes();
     });
   }
   private notebook() {
     return html`<aside>
-      <h2>Private notes</h2>
+      <h2>
+        ${this.audience === "private"
+          ? "Private notes"
+          : this.audience === "hunter"
+            ? "Hunter notes"
+            : "Class notes"}
+      </h2>
+      ${this.audience === "class"
+        ? html`<p>Class ${this.classId}</p>`
+        : nothing}
+      ${this.scopes()}
       ${this.anchor
         ? html`<form @submit=${this.save}>
             <textarea
               name="text"
-              aria-label="Private note"
+              aria-label=${this.audience === "private"
+                ? "Private note"
+                : "Shared note"}
               placeholder="Leave blank for a highlight"
             ></textarea
-            ><button>Save</button
+            ><button>
+              ${this.audience === "private"
+                ? "Save"
+                : this.audience === "hunter"
+                  ? "Share with Hunter"
+                  : "Share with class"}</button
             ><button
               type="button"
               @click=${() => {
@@ -554,13 +632,15 @@ class Library extends LitElement {
               Cancel
             </button>
           </form>`
-        : html`<p>Select a passage to highlight it or add a note.</p>
-            <al-button
-              variant="outline"
-              @mousedown=${(e: Event) => e.preventDefault()}
-              @click=${this.capture}
-              >Add note</al-button
-            >`}
+        : !this.notes
+          ? nothing
+          : html`<p>Select a passage to highlight it or add a note.</p>
+              <al-button
+                variant="outline"
+                @mousedown=${(e: Event) => e.preventDefault()}
+                @click=${this.capture}
+                >Add note</al-button
+              >`}
       ${this.notes?.items.map(
         (note) =>
           html`<section>

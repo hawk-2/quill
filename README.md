@@ -146,3 +146,5 @@ The Google authorization code flow uses a single-use, ten-minute browser session
 Run `bun run test:browser:identity` for the isolated Chromium test with simulated provider responses. It uses zig-out/web-fixture and no real accounts. Keep the fixture and the loopback build out of production hosting. Live project configuration and sign-in still need authorized verification.
 
 In the GCP browser, find a mapped passage in an unreviewed PDF and choose **Suggest correction** to submit a text change and reason. Appointed reviewers can open **Review corrections** and load the queue for that book. Compare the text with the displayed source before approving. Approval queues a change for rebuilding the document. The active edition stays unchanged until publication. These shared workflows require the cloud membership and review services.
+
+For reviewed editions in the GCP browser, the notebook opens on **Only me**. Select **Hunter** or enter an assigned class ID and choose **View class notes** before selecting a passage to share. Check the audience on the submission button. Cancel a draft before changing audiences. The local operator notebook is private.
