@@ -102,3 +102,78 @@ test "administrative membership binds one internal identity, never restores revo
     mock.uid = "invalid";
     try t.expectError(error.InvalidMembership, auth.authenticate(a, token, now));
 }
+
+test "administrator appointment is subject scoped, versioned and revocable across retries" {
+    const Roles = struct {
+        base: Fixture,
+        role: ?[]const u8 = null,
+        events: std.StringHashMapUnmanaged([]const u8) = .empty,
+        fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            const name = r.path[4 .. std.mem.indexOfScalar(u8, r.path, '?') orelse r.path.len];
+            if (std.mem.endsWith(u8, r.path, ":commit")) {
+                const body = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
+                const writes = body.object.get("writes").?.array.items;
+                try t.expectEqual(2, writes.len);
+                const guard = writes[0].object.get("currentDocument").?.object;
+                if (self.role == null) {
+                    try t.expect(!guard.get("exists").?.bool);
+                } else {
+                    try t.expectEqualStrings("v1", guard.get("updateTime").?.string);
+                }
+                try t.expect(!writes[1].object.get("currentDocument").?.object.get("exists").?.bool);
+                const update = writes[0].object.get("update").?.object;
+                const path = update.get("name").?.string;
+                try t.expect(std.mem.endsWith(u8, path, &backend.cloud_catalog.memberKey(self.base.uid.?)));
+                const event = writes[1].object.get("update").?.object;
+                const key = event.get("name").?.string;
+                try t.expect(std.mem.endsWith(u8, key, update.get("fields").?.object.get("event").?.object.get("stringValue").?.string));
+                try t.expect(!self.events.contains(key));
+                try self.events.put(a, key, (try Fixture.reply(a, key, event.get("fields").?)).body);
+                self.role = (try Fixture.reply(a, path, update.get("fields").?)).body;
+                return .{ .status = 200, .body = "{\"commitTime\":\"ok\"}" };
+            }
+            if (std.mem.indexOf(u8, name, "/reviewer_events/") != null) {
+                const body = self.events.get(name) orelse return .{ .status = 404, .body = "" };
+                return .{ .status = 200, .body = body };
+            }
+            if (std.mem.indexOf(u8, name, "/reviewer_appointments/") != null) {
+                const body = self.role orelse return .{ .status = 404, .body = "" };
+                return .{ .status = 200, .body = body };
+            }
+            return Fixture.send(&self.base, a, r);
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const target = "01900000000070008000000000000003";
+    var mock = Roles{ .base = .{ .uid = target } };
+    const transport = backend.google.Transport{ .context = &mock, .send = Roles.send };
+    var access = backend.cloud_catalog.Access{ .db = .{ .project = "quill", .transport = transport }, .identity = .{ .project = "quill", .api_key = "test", .transport = transport } };
+    const api = access.accountsApi();
+    const grant = backend.accounts.Reviewer{ .user_id = target, .subject = "01900000000070008000000000000001", .event = "01900000000070008000000000000002", .previous = null, .expires_ms = std.time.milliTimestamp() + 60000, .reason = "Curriculum review" };
+    try t.expectError(error.Forbidden, api.reviewer(api.context, a, "admin", grant));
+    mock.base.admin = true;
+    try t.expectError(error.Forbidden, api.reviewer(api.context, a, target, grant));
+    mock.base.revoked = true;
+    try t.expectError(error.Forbidden, api.reviewer(api.context, a, "admin", grant));
+    mock.base.revoked = false;
+    var expired = grant;
+    expired.expires_ms = 1;
+    try t.expectError(error.BadRequest, api.reviewer(api.context, a, "admin", expired));
+    try api.reviewer(api.context, a, "admin", grant);
+    try api.reviewer(api.context, a, "admin", grant);
+    try t.expectEqual(1, mock.events.count());
+    var removal = grant;
+    removal.expires_ms = null;
+    try t.expectError(error.Conflict, api.reviewer(api.context, a, "admin", removal));
+    removal.event = "01900000000070008000000000000004";
+    try t.expectError(error.Conflict, api.reviewer(api.context, a, "admin", removal));
+    removal.previous = grant.event;
+    try api.reviewer(api.context, a, "admin", removal);
+    try api.reviewer(api.context, a, "admin", grant);
+    try t.expectEqual(2, mock.events.count());
+    const role = try std.json.parseFromSliceLeaky(std.json.Value, a, mock.role.?, .{});
+    try t.expect(role.object.get("fields").?.object.get("revoked").?.object.get("booleanValue").?.bool);
+}

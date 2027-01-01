@@ -34,7 +34,10 @@ pub const App = struct {
     fn revokeRequest(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
         self.membership(req, res, .revoke) catch |err| try failure(res, err);
     }
-    fn membership(self: *App, req: *httpz.Request, res: *httpz.Response, comptime action: enum { approve, revoke }) !void {
+    fn reviewerRequest(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        self.membership(req, res, .reviewer) catch |err| try failure(res, err);
+    }
+    fn membership(self: *App, req: *httpz.Request, res: *httpz.Response, comptime action: enum { approve, revoke, reviewer }) !void {
         res.header("Cache-Control", "private, no-store, no-transform");
         const principal = try self.authority.authenticate(req.arena, req.header("authorization"), std.time.timestamp());
         if (!principal.membership.administrator) return error.Forbidden;
@@ -42,11 +45,20 @@ pub const App = struct {
         const raw = req.body() orelse return error.BadRequest;
         if (raw.len > 1024) return error.BadRequest;
         const accounts_api = @import("../auth/accounts.zig");
-        const Input = if (action == .approve) accounts_api.Approval else accounts_api.Revocation;
+        const Input = switch (action) {
+            .approve => accounts_api.Approval,
+            .revoke => accounts_api.Revocation,
+            .reviewer => accounts_api.Reviewer,
+        };
         const input = std.json.parseFromSliceLeaky(Input, req.arena, raw, .{}) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => return error.BadRequest,
         };
+        if (action == .reviewer) {
+            try api.reviewer(api.context, req.arena, principal.uid, input);
+            res.status = 204;
+            return;
+        }
         if (action == .revoke) {
             try api.revoke(api.context, req.arena, principal.uid, input);
             res.status = 204;
@@ -101,6 +113,7 @@ pub const App = struct {
     pub fn routes(server: *httpz.Server(*App)) !void {
         var router = try server.router(.{});
         router.post("/v1/memberships/revoke", revokeRequest, .{});
+        router.post("/v1/reviewer-appointments", reviewerRequest, .{});
         router.post("/v1/memberships/approve", approveRequest, .{});
         router.get("/v1/jobs/:job", jobRequest, .{});
         router.put("/v1/jobs/:job", jobRequest, .{});

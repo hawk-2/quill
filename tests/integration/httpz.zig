@@ -162,6 +162,7 @@ test "authenticated catalog and revision ranges enforce revocation and object ge
     const auth = "Authorization: Bearer fixture\r\n";
     const range = auth ++ "Range: bytes=2-5\r\n";
     try expectResponse(address, document, "", 401, "Unauthorized");
+    try expectRequest(address, "/v1/reviewer-appointments", auth, "{}", 403, "Forbidden");
     try expectResponse(address, "/v1/documents?limit=1", auth, 200, "\"title\":\"Study\"");
     try expectResponse(address, "/v1/documents?limit=26", auth, 400, "BadRequest");
     try expectResponse(address, document, auth, 200, "\"requires_original\":true");

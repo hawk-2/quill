@@ -403,3 +403,9 @@ Local zig build test passed 80/80 with a transport fixture checking ordered rang
 A correction_batch in the private validation plan now pins the review set in the job configuration. After verifying object digests and revision bindings, the worker reloads the immutable decisions and checks each changed record against the approved before and after hashes. Missing or divergent decisions require reconciliation. A plan without the review field retains its original digest.
 
 Clean local build of test, validation-worker, api, local and wasm passed 36/36 steps and 80 tests. Checks include legacy configuration compatibility, rejection without a review adapter, unordered approvals and an incomplete approval set. Full Cloud Tasks delivery of a correction batch against GCS and Firestore is unverified. Hosted run 52999057431 for fcf50eb passed both Linux and PDFium jobs before the rebuild changes.
+
+### M7 — subject reviewer administration
+
+Added administrator-only appointment, renewal and revocation for the GCP membership service. An appointment names one subject and member, has an explicit expiry and requires current membership. Transactions recheck the administrator and write a versioned appointment and a create-only event atomically. An exact retry is acknowledged without replaying the old state. A legacy appointment without an event can be revoked before renewing. Administrators may not appoint themselves.
+
+Local zig build test api local validation-worker passed all 33 steps and 81 tests. The Firestore transport fixture exercised administrative permissions, expired requests, inactive targets, stale event preconditions, duplicate commands and replay after revocation. A real loopback request by a nonadministrator returned 403. No production role changes were made. The single-operator local server does not grant reviewer roles.

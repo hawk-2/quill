@@ -140,3 +140,11 @@ A trusted rebuild reads Corrections.batch for its base document and revision. Th
 The current query reads up to 257 decisions and rejects sets over 256, without publishing a partial batch. Rebuilds need an arena sized for the proposal payloads. The immutable proposal and decision collections must remain server-only and create-only.
 
 For a correction-only build, set validation_plan.correction_batch to the 32 digest bytes as a JSON integer array, and pin the predecessor artifact. The validation worker rejects missing approvals, a mismatched batch or any changes outside the approved records. The private staged generation uses the same digest in hexadecimal. Omitting correction_batch preserves the existing plan digest for ordinary ingestion. Validation without the Firestore review adapter cannot accept a batch-pinned plan.
+
+## Subject reviewer administration
+
+An active administrator may POST to `/v1/reviewer-appointments`. Use a new UUIDv7 event ID for each distinct decision and the same ID when retrying it. Send the internal member UUID in user_id, a curriculum subject UUID in subject and a nonblank reason of at most 512 UTF-8 bytes. The event, subject, user_id and previous fields use compact lowercase hexadecimal IDs.
+
+For the first appointment, send previous as null and expires_ms as a future Unix timestamp in milliseconds. For a renewal or subsequent appointment, set previous to the latest committed event for this member and subject. To revoke, set expires_ms to null and supply that same precondition. A legacy grant without an event can only be revoked with previous set to null. A reviewer appointment cannot restore membership. Administrators cannot appoint themselves.
+
+HTTP 204 acknowledges a recorded decision. Replaying a prior successful event does not change current access. An event ID reused for different content or a stale previous event returns HTTP 409. The server updates reviewer_appointments and writes an immutable reviewer_events record together. Only trusted administrators should have access to the audit trail.

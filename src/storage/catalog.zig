@@ -30,12 +30,7 @@ pub const Access = struct {
     const Link = struct {
         user_id: fs.Text,
         fn internal(self: Link) ![]const u8 {
-            const uid = self.user_id.stringValue;
-            var id: q.Id = undefined;
-            if (uid.len != 32) return error.InvalidMembership;
-            _ = std.fmt.hexToBytes(&id, uid) catch return error.InvalidMembership;
-            if (!q.validId(id) or !std.mem.eql(u8, uid, &std.fmt.bytesToHex(id, .lower))) return error.InvalidMembership;
-            return uid;
+            return accounts.canonical(self.user_id.stringValue) catch return error.InvalidMembership;
         }
     };
 
@@ -46,7 +41,7 @@ pub const Access = struct {
     }
 
     pub fn accountsApi(self: *Access) accounts.Api {
-        return .{ .context = self, .approve = approve, .revoke = revoke };
+        return .{ .context = self, .approve = approve, .revoke = revoke, .reviewer = setReviewer };
     }
 
     fn requireAdministrator(tx: fs.Transaction, actor: []const u8) !i64 {
@@ -57,6 +52,50 @@ pub const Access = struct {
         return now;
     }
 
+    fn setReviewer(ctx: *anyopaque, a: Allocator, actor: []const u8, request: accounts.Reviewer) !void {
+        const self: *Access = @ptrCast(@alignCast(ctx));
+        const target = try accounts.canonical(request.user_id);
+        const subject = try accounts.canonical(request.subject);
+        const event = try accounts.canonical(request.event);
+        if (request.previous) |old| {
+            _ = try accounts.canonical(old);
+            if (std.mem.eql(u8, old, event)) return error.BadRequest;
+        }
+        if (request.reason.len > 512 or std.mem.trim(u8, request.reason, " \r\n\t").len == 0 or !std.unicode.utf8ValidateSlice(request.reason)) return error.BadRequest;
+        if (std.mem.eql(u8, target, actor)) return error.Forbidden;
+        const key = try std.fmt.allocPrint(a, "{s}_{s}", .{ subject, memberKey(target) });
+        var tx = try self.db.begin(a);
+        defer tx.abort();
+        const now = try requireAdministrator(tx, actor);
+        const actor_id = memberKey(actor);
+        const fingerprint = q.hash(try std.json.Stringify.valueAlloc(a, .{ .actor = @as([]const u8, &actor_id), .request = request }, .{}));
+        const action = std.fmt.bytesToHex(fingerprint, .lower);
+        const events = "reviewer_events";
+        const roles = "reviewer_appointments";
+        if (try tx.get(struct { fingerprint: fs.Text }, events, event)) |prior| {
+            if (!std.mem.eql(u8, prior.fields.fingerprint.stringValue, &action)) return error.Conflict;
+            // A replay of an old grant must never undo a later revocation.
+            return;
+        }
+        const current = try tx.get(struct { event: ?fs.Text = null, revoked: fs.Flag }, roles, key);
+        if (current) |doc| {
+            if (doc.fields.event) |version| {
+                if (!std.mem.eql(u8, version.stringValue, request.previous orelse return error.Conflict)) return error.Conflict;
+            } else if (request.previous != null or request.expires_ms != null) return error.Conflict;
+            if (doc.fields.revoked.booleanValue and request.expires_ms == null) return error.Conflict;
+        } else if (request.previous != null or request.expires_ms == null) return error.Conflict;
+        if (request.expires_ms) |expiry| {
+            if (expiry <= std.time.milliTimestamp()) return error.BadRequest;
+            const member = (try tx.get(Member, "memberships", &memberKey(target))) orelse return error.Forbidden;
+            const m = try member.fields.decode();
+            if (m.state != .approved or (m.expires_at != null and m.expires_at.? <= now)) return error.Forbidden;
+        }
+        const role = .{ .name = try self.db.name(a, roles, key), .fields = .{ .event = fs.text(event), .revoked = fs.flag(request.expires_ms == null), .expires_ms = try fs.Integer.from(a, request.expires_ms orelse 0) } };
+        const audit = .{ .name = try self.db.name(a, events, event), .fields = .{ .fingerprint = fs.text(&action), .actor = fs.text(&actor_id), .target = fs.text(&memberKey(target)), .subject = fs.text(subject), .previous = fs.text(request.previous orelse ""), .reason = fs.text(request.reason), .time = try fs.Integer.from(a, now), .expires_ms = role.fields.expires_ms, .revoked = role.fields.revoked } };
+        const guard = struct { exists: ?bool = null, updateTime: ?[]const u8 = null };
+        const precondition: guard = if (current) |doc| .{ .updateTime = doc.updateTime } else .{ .exists = false };
+        try tx.commit(.{ .{ .update = role, .currentDocument = precondition }, .{ .update = audit, .currentDocument = .{ .exists = false } } });
+    }
     fn revoke(ctx: *anyopaque, a: Allocator, actor: []const u8, request: accounts.Revocation) !void {
         const self: *Access = @ptrCast(@alignCast(ctx));
         const link = Link{ .user_id = fs.text(request.user_id) };
