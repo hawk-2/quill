@@ -521,3 +521,9 @@ Both hosted jobs passed on 8bd517b (53292697229). A repeated local run caught a 
 Added the optional Linux quill-verify process using the pinned SymEngine C API. It compares real univariate polynomials, substitutes one rational candidate on both sides or differentiates a proposed antiderivative. A flat backward-only graph bounds parsing and evaluation. The initial caps of 128 nodes, 512 unfolded nodes per expression, depth and degree 32 and 4,096 expanded terms constrain repeated squaring before native allocation. The worker limits address space to 256 MiB and CPU to two seconds. Unsupported requests are inconclusive. Valid results include the input BLAKE3, version, domain and scope.
 
 Local zig build verifier symengine-test passed 6/6 steps and the ABI test. Five Bun tests ran 24 child processes with 72 assertions, including malformed references, oversized requests, unsupported domains and excessive expansion. Lint and typecheck passed. Added these checks to the offline CI job. Solution binding, supervised timeouts, persistent evidence, units and numerical checks remain open. No linked binaries distributed.
+
+### M7 — symbolic worker supervision
+
+The single-threaded CLI now forks after parsing and gives the symbolic child a three-second wall deadline in addition to the CPU and address-space limits. The parent reaps the child and maps abnormal exits and timeouts to inconclusive. Only two explicit child exit codes represent mathematical outcomes. The outer caller should still bound input delivery and process startup.
+
+Local zig build verifier symengine-test passed 8/8 steps and two tests including a deliberately stalled child killed at a shortened deadline. All five Bun process tests (72 assertions) and lint passed again. Next bind checks to immutable solution revisions and retain evidence independently of human decisions.

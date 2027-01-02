@@ -131,7 +131,9 @@ pub fn build(b: *std.Build) void {
         module.addObjectFile(b.path(".tools/math/lib/libgmp.a"));
     }
     b.step("verifier", "Build local isolated polynomial verifier").dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "quill-verify", .root_module = verifier }), .{}).step);
-    b.step("symengine-test", "Local SymEngine C API test").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = symbolic })).step);
+    const symbolic_test = b.step("symengine-test", "Local SymEngine C API test");
+    symbolic_test.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = symbolic })).step);
+    symbolic_test.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = verifier })).step);
     const parser = b.createModule(.{ .root_source_file = b.path("src/ingest/pdf.zig"), .target = target, .optimize = optimize, .link_libc = true });
     parser.addIncludePath(b.path(".tools/pdfium/public"));
     const pdf = b.createModule(.{ .root_source_file = b.path("tests/integration/pdfium.zig"), .target = target, .optimize = optimize, .link_libc = true });

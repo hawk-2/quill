@@ -1,5 +1,6 @@
 const std = @import("std");
 const c = @cImport({
+    @cInclude("unistd.h");
     @cInclude("symengine/cwrapper.h");
 });
 const Basic = @TypeOf(c.basic_new_heap() orelse unreachable);
@@ -124,7 +125,7 @@ fn run() !void {
     var memory: [256 * 1024]u8 = undefined;
     var arena = std.heap.FixedBufferAllocator.init(&memory);
     const req = try std.json.parseFromSliceLeaky(Request, arena.allocator(), input[0..n], .{});
-    const passed = try evaluate(req);
+    const passed = try supervise(req, evaluate, 3000);
     var digest: [32]u8 = undefined;
     std.crypto.hash.Blake3.hash(input[0..n], &digest, .{});
     var buf: [512]u8 = undefined;
@@ -133,4 +134,43 @@ fn run() !void {
 }
 pub fn main() !void {
     run() catch try std.fs.File.stdout().writeAll("{\"outcome\":\"inconclusive\"}\n");
+}
+// This executable is single threaded. Keep all C++ allocations in the child
+// and accept only our two explicit exit codes as mathematical results.
+fn supervise(req: Request, comptime operation: fn (Request) anyerror!bool, timeout_ms: u64) !bool {
+    const posix = std.posix;
+    var timer = try std.time.Timer.start();
+    const pid = try posix.fork();
+    if (pid == 0) {
+        const ok = operation(req) catch c._exit(1);
+        c._exit(if (ok) 42 else 43);
+    }
+    while (true) {
+        const result = posix.waitpid(pid, posix.W.NOHANG);
+        if (result.pid == pid) {
+            if (!posix.W.IFEXITED(result.status)) return error.Interrupted;
+            return switch (posix.W.EXITSTATUS(result.status)) {
+                42 => true,
+                43 => false,
+                else => error.Inconclusive,
+            };
+        }
+        if (timer.read() / std.time.ns_per_ms >= timeout_ms) {
+            defer _ = posix.waitpid(pid, 0);
+            try posix.kill(pid, posix.SIG.KILL);
+            return error.Timeout;
+        }
+        std.Thread.sleep(std.time.ns_per_ms);
+    }
+}
+
+test "supervisor terminates and reaps a stalled operation" {
+    const stalled = struct {
+        fn run(_: Request) !bool {
+            std.Thread.sleep(5 * std.time.ns_per_s);
+            return true;
+        }
+    };
+    const req = Request{ .domain = .real, .check = .equivalent, .nodes = &.{}, .left = 0, .right = 0 };
+    try std.testing.expectError(error.Timeout, supervise(req, stalled.run, 10));
 }
