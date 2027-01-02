@@ -23,7 +23,9 @@ pub fn main() !void {
     var gcs = backend.Gcs{ .allocator = a, .transport = transport, .bucket = bucket };
     var jobs = backend.JobStore{ .db = db, .objects = gcs.store() };
     var notes = backend.Annotations{ .db = db };
-    var solutions = backend.Solutions{ .db = db };
+    const window = try std.fmt.parseInt(u32, std.posix.getenv("QUILL_RECIPROCAL_WINDOW_SECONDS") orelse "86400", 10);
+    if (window == 0) return error.InvalidWindow;
+    var solutions = backend.Solutions{ .db = db, .reciprocal_seconds = window };
     const weights = if (std.posix.getenv("QUILL_REPUTATION_WEIGHTS")) |raw| try std.json.parseFromSliceLeaky(backend.reputation.Weights, a, raw, .{}) else null;
     var app = backend.App{ .reputation = .{ .db = db, .weights = weights }, .solutions = solutions.api(), .corrections = .{ .db = db }, .annotations = notes.api(), .accounts = access.accountsApi(), .jobs = jobs.api(), .authority = access.authority(), .publications = catalog.catalogApi(), .objects = gcs.store(), .max_range = 16 << 20 };
     try app.listen(a, if (std.posix.getenv("K_SERVICE") != null) .all(port) else .localhost(port));

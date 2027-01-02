@@ -32,6 +32,12 @@ pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Stor
     if (req.method == .POST) {
         const raw = req.body() orelse return error.BadRequest;
         if (raw.len > 16384) return error.BadRequest;
+        if (std.mem.endsWith(u8, req.url.path, "/vote")) {
+            const data = std.json.parseFromSliceLeaky(struct { expected: []const u8 }, a, raw, .{}) catch return error.BadRequest;
+            _ = try api.perform(api.context, a, target, .{ .vote = .{ .solution = try parseId(req.param("solution")), .expected = try expected(data.expected) } });
+            res.status = 204;
+            return;
+        }
         if (std.mem.endsWith(u8, req.url.path, "/moderate")) {
             const InputCase = struct { report: []const u8, expected: []const u8, outcome: @FieldType(community.Moderation, "outcome"), reason: []const u8 };
             const data = std.json.parseFromSliceLeaky(InputCase, a, raw, .{}) catch return error.BadRequest;

@@ -690,6 +690,7 @@ class Library extends LitElement {
     accepted_corrections: number;
     verified_solutions: number;
     confirmed_reports: number;
+    useful_votes: number;
     points: number | null;
   };
   private reputationPanel() {
@@ -728,6 +729,7 @@ class Library extends LitElement {
             <p>Accepted corrections · ${record.accepted_corrections}</p>
             <p>Verified solutions · ${record.verified_solutions}</p>
             <p>Confirmed reports · ${record.confirmed_reports}</p>
+            <p>Useful votes · ${record.useful_votes}</p>
             ${record.points === null
               ? nothing
               : html`<strong>${record.points} points</strong>`} `

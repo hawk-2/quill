@@ -44,6 +44,7 @@ try {
   let reviews = 0;
   let reports = 0;
   let resolved = 0;
+  let votes = 0;
   const answers = base + "/problems/" + id.slice(0, -2) + "06/solutions";
   const decision = {
     outcome: "verified",
@@ -66,6 +67,11 @@ try {
         if (url.pathname.startsWith(answers)) {
           assert.equal(url.searchParams.get("visibility"), "hunter");
           if (req.method() === "POST") {
+            if (url.pathname === answers + "/" + id + "/vote") {
+              assert.deepEqual(req.postDataJSON(), { expected: before });
+              votes++;
+              return route.fulfill({ status: 204 });
+            }
             if (url.pathname === answers + "/" + id + "/moderate") {
               assert.deepEqual(req.postDataJSON(), {
                 expected: before,
@@ -286,6 +292,7 @@ try {
             accepted_corrections: 1,
             verified_solutions: 2,
             confirmed_reports: 1,
+            useful_votes: 2,
             points: url.searchParams.get("subject") === id ? 8 : null,
           },
         });
@@ -496,6 +503,9 @@ try {
   await panel.getByText(/community · verified/).waitFor();
   assert.equal(reviews, 1);
   await panel.getByText("Show reasoning and answer").click();
+  await panel.getByText("Mark useful").click();
+  await panel.getByText("Marked useful").waitFor();
+  assert.equal(votes, 1);
   await panel.getByText("Report solution").click();
   await panel
     .getByRole("combobox", { name: "Issue" })

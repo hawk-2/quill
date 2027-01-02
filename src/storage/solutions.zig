@@ -17,6 +17,7 @@ fn decode(tx: fs.Transaction, target: community.Target, doc: fs.Document(scoped.
 
 pub const Solutions = struct {
     db: fs.Firestore,
+    reciprocal_seconds: u32 = 86400,
 
     pub fn api(self: *Solutions) community.Api {
         return .{ .context = self, .perform = perform, .queue = queue };
@@ -28,6 +29,18 @@ pub const Solutions = struct {
         var tx = try self.db.begin(a);
         defer tx.abort();
         const moderator = try scoped.authorize(tx, target.scope);
+        if (action == .vote) {
+            if (target.scope.visibility == .private) return error.Forbidden;
+            const key = try scoped.key(a, partition, action.vote.solution);
+            if (try hidden(tx, key)) return error.NotFound;
+            const doc = try tx.get(scoped.Fields, collection, key) orelse return error.NotFound;
+            const item = try decode(tx, target, doc);
+            if (!equal(u8, &action.vote.expected, &try item.digest(a))) return error.SourceChanged;
+            if (try readReview(tx, item)) |assessment| if (assessment.decision.outcome != .verified) return error.Conflict;
+            const subject = try roles.subjectOf(tx, target.scope.document);
+            try @import("votes.zig").cast(&tx, key, item, target.scope.member, subject, self.reciprocal_seconds);
+            return &.{};
+        }
         if (action == .moderate) {
             if (!moderator) return error.Forbidden;
             try moderate(&tx, target, action.moderate);
@@ -280,9 +293,15 @@ fn moderate(tx: *fs.Transaction, target: community.Target, input: community.Mode
     const verified = if (prior) |r| r.decision.outcome == .verified else false;
     const remove = .{ .delete = try rankName(tx.*, item, verified), .currentDocument = .{ .exists = true } };
     const base = .{ entry, withdraw };
+    const votes = try @import("votes.zig").reverse(tx.*, key, item, actor, now);
     if (verified) {
         const reversal = try ledger.reverseSolution(tx.*, key, item.author, actor, prior.?.subject, now);
+        if (votes) |undo| return ledger.award(tx, base ++ .{remove} ++ reversal ++ undo, .confirmed_report, &report_key, record.reporter, actor, subject, now);
         return ledger.award(tx, base ++ .{remove} ++ reversal, .confirmed_report, &report_key, record.reporter, actor, subject, now);
+    }
+    if (votes) |undo| {
+        if (prior == null) return ledger.award(tx, base ++ .{remove} ++ undo, .confirmed_report, &report_key, record.reporter, actor, subject, now);
+        return ledger.award(tx, base ++ undo, .confirmed_report, &report_key, record.reporter, actor, subject, now);
     }
     if (prior == null) return ledger.award(tx, base ++ .{remove}, .confirmed_report, &report_key, record.reporter, actor, subject, now);
     try ledger.award(tx, base, .confirmed_report, &report_key, record.reporter, actor, subject, now);

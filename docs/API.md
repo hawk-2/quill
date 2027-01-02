@@ -197,7 +197,7 @@ The service writes solution_recommendations pointers in the same Firestore commi
 
 ## Personal reputation
 
-GET `/v1/reputation` on the GCP API for the authenticated member's global contribution counts. Add `?subject={subject}` for one subject. There is no user selector. The response includes accepted_corrections, verified_solutions, confirmed_reports and points. Points are null until the operator sets QUILL_REPUTATION_WEIGHTS to a JSON object with accepted_correction and verified_solution integer weights in 0–65535. The optional confirmed_report weight defaults to zero. Changing weights recalculates points from counts. Scores do not grant privileges.
+GET `/v1/reputation` on the GCP API for the authenticated member's global contribution counts. Add `?subject={subject}` for one subject. There is no user selector. The response includes accepted_corrections, verified_solutions, confirmed_reports, useful_votes and points. Points are null until the operator sets QUILL_REPUTATION_WEIGHTS to a JSON object with accepted_correction and verified_solution integer weights in 0–65535. Optional confirmed_report and useful_vote weights default to zero. Changing weights recalculates points from counts. Scores do not grant privileges.
 
 An accepted correction or verified community solution creates a reputation_events record and increments the global and subject reputation_counts documents in the decision transaction. The immutable event key uses the action and decision source key. Retries of a recorded decision do not award again. Only the backend should have access to member identifiers and source records. The counts are derived projections. Earlier decisions require reconciliation before relying on totals.
 
@@ -218,3 +218,11 @@ POST to a shared solution path followed by `/moderate` with report (the opaque c
 A dismissal closes that report. Withdrawal hides the submission, drops its recommendation, closes outstanding cases for the submission and awards one confirmed report. If it had earned a verification award, a compensating event reverses that award against the original subject. The backend requires the earlier award to exist. Historical deployments must reconcile missing events first. Original submissions and reviews remain immutable. Full lists can have empty pages after removals. Follow next until null.
 
 The moderation_events and solution_withdrawals collections are backend-only. The moderator's reason and identifier do not appear in the solutions response. Decisions cannot be overwritten through this endpoint. An appeal path remains pending.
+
+## Useful votes
+
+POST to the shared solution path followed by `/vote` with the listed digest as expected. Only unreviewed and verified shared solutions accept votes. Self-votes are forbidden. The same member voting again on the same eligible solution returns 204 without another award. The API checks class membership, publication, exact content and withdrawal state in the vote transaction. Clients can retry a transaction conflict.
+
+A votes document is unique per permission partition, solution and member. The vote_pairs document for an unordered pair of members prevents rapid reciprocal awards across scopes. The default exclusion window is 86400 seconds. Set QUILL_RECIPROCAL_WINDOW_SECONDS to a positive integer to change it. The server does not disclose voter identities through public endpoints.
+
+The transaction updates solution_votes for a bounded withdrawal cost. A confirmed withdrawal records an aggregate compensating event and subtracts the corresponding useful votes from the original subject and global counts. All original vote records remain available for reconciliation. A subject reassignment requires reconciliation before accepting more votes.

@@ -210,6 +210,15 @@ test("local catalog, authorized WASM reads and persistent operator jobs without 
             })
           ).status,
         ).toBe(403);
+        expect(
+          (
+            await fetch(revisionUrl + "/vote", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ expected: entries.items[0].digest }),
+            })
+          ).status,
+        ).toBe(403);
         const assess = (answer: string) =>
           fetch(revisionUrl + "/review", {
             method: "POST",

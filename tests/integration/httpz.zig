@@ -981,6 +981,8 @@ test "annotation partitions prevent private leakage and enforce active class mem
         saved: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
         rank: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
         report_doc: ?[]const u8 = null,
+        reverse: bool = false,
+        ballots: [2]?[]const u8 = .{ null, null },
         audit: ?[]const u8 = null,
         withdrawn: bool = false,
         award: ?[]const u8 = null,
@@ -992,6 +994,14 @@ test "annotation partitions prevent private leakage and enforce active class mem
             const self: *@This() = @ptrCast(@alignCast(ctx));
             if (r.method == .GET) {
                 const name = r.path[4..std.mem.indexOfScalar(u8, r.path, '?').?];
+                if (std.mem.indexOf(u8, name, "/vote_pairs/") != null) {
+                    if (self.reverse) return FirestoreFixture.reply(a, name, .{ .voter = fs.text(&std.fmt.bytesToHex([_]u8{1} ** 32, .lower)), .created_ms = try fs.Integer.from(a, std.time.milliTimestamp()) });
+                    return .{ .status = 404, .body = "" };
+                }
+                for ([_][]const u8{ "/votes/", "/solution_votes/" }, 0..) |table, i| if (std.mem.indexOf(u8, name, table) != null) {
+                    if (self.ballots[i]) |data| return .{ .status = 200, .body = data };
+                    return .{ .status = 404, .body = "" };
+                };
                 if (std.mem.indexOf(u8, name, "/moderation_events/") != null) return if (self.audit) |data| FirestoreFixture.reply(a, name, .{ .record = fs.text(data) }) else .{ .status = 404, .body = "" };
                 if (std.mem.indexOf(u8, name, "/solution_withdrawals/") != null) return if (self.withdrawn) FirestoreFixture.reply(a, name, .{ .event = fs.text("removed") }) else .{ .status = 404, .body = "" };
                 if (std.mem.indexOf(u8, name, "/reputation_events/") != null) return if (self.award) |data| .{ .status = 200, .body = data } else .{ .status = 404, .body = "" };
@@ -1008,18 +1018,32 @@ test "annotation partitions prevent private leakage and enforce active class mem
                 const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
                 const writes = value.object.get("writes").?.array.items;
                 const first = if (writes[0].object.get("update")) |update| update.object.get("name").?.string else "";
+                if (std.mem.indexOf(u8, first, "/votes/") != null) {
+                    try t.expectEqual(6, writes.len);
+                    try t.expect(!writes[0].object.get("currentDocument").?.object.get("exists").?.bool);
+                    try t.expect(std.mem.indexOf(u8, writes[1].object.get("update").?.object.get("name").?.string, "/vote_pairs/") != null);
+                    try checkAward(writes[3..], "useful_vote");
+                    for ([_]usize{ 0, 2 }, 0..) |n, i| {
+                        const update = writes[n].object.get("update").?.object;
+                        self.ballots[i] = try std.json.Stringify.valueAlloc(a, .{ .name = update.get("name").?.string, .fields = update.get("fields").?, .updateTime = "v1" }, .{});
+                    }
+                    self.base.commits += 1;
+                    return .{ .status = 200, .body = "{\"commitTime\":\"ok\"}" };
+                }
                 if (std.mem.indexOf(u8, first, "/moderation_events/") != null) {
                     try t.expect(!writes[0].object.get("currentDocument").?.object.get("exists").?.bool);
                     self.audit = writes[0].object.get("update").?.object.get("fields").?.object.get("record").?.object.get("stringValue").?.string;
                     if (writes.len > 1) {
-                        try t.expectEqual(9, writes.len);
+                        try t.expectEqual(12, writes.len);
                         try t.expect(!writes[1].object.get("currentDocument").?.object.get("exists").?.bool);
                         self.withdrawn = true;
                         try t.expectEqualStrings(self.rank.?.name, writes[2].object.get("delete").?.string);
                         self.rank = null;
                         try t.expect(std.mem.indexOf(u8, writes[3].object.get("update").?.object.get("name").?.string, "/reputation_events/reversed_verified_solution_") != null);
                         for (writes[4..6]) |change| try t.expectEqualStrings("-1", change.object.get("transform").?.object.get("fieldTransforms").?.array.items[0].object.get("increment").?.object.get("integerValue").?.string);
-                        try checkAward(writes[6..], "confirmed_report");
+                        try t.expect(std.mem.indexOf(u8, writes[6].object.get("update").?.object.get("name").?.string, "/reputation_events/reversed_useful_vote_") != null);
+                        for (writes[7..9]) |change| try t.expectEqualStrings("-1", change.object.get("transform").?.object.get("fieldTransforms").?.array.items[0].object.get("increment").?.object.get("integerValue").?.string);
+                        try checkAward(writes[9..], "confirmed_report");
                     }
                     self.base.commits += 1;
                     return .{ .status = 200, .body = "{\"commitTime\":\"ok\"}" };
@@ -1212,6 +1236,59 @@ test "annotation partitions prevent private leakage and enforce active class mem
     mock.rank = initial;
     try t.expectError(error.InvalidResponse, service.perform(service.context, a, target, .recommended));
     mock.rank = promoted;
+    const vote = community.Action{ .vote = .{ .solution = doc, .expected = report.expected } };
+    target.scope.member = author.member;
+    try t.expectError(error.Forbidden, service.perform(service.context, a, target, vote));
+    target.scope.member = .{5} ** 32;
+    var stale_vote = vote;
+    stale_vote.vote.expected[0] ^= 1;
+    try t.expectError(error.SourceChanged, service.perform(service.context, a, target, stale_vote));
+    mock.reverse = true;
+    try t.expectError(error.Conflict, service.perform(service.context, a, target, vote));
+    mock.reverse = false;
+    const before_vote = mock.base.commits;
+    // Hold a second transaction after its reads. Let the winner commit
+    // first, then simulate Firestore rejecting the stale create-only write.
+    const Race = struct {
+        fixture: *Mock,
+        ready: std.Thread.ResetEvent = .{},
+        release: std.Thread.ResetEvent = .{},
+        outcome: ?anyerror = null,
+        fn send(ctx: *anyopaque, alloc: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (!std.mem.endsWith(u8, r.path, ":commit")) return Mock.send(self.fixture, alloc, r);
+            const body = try std.json.parseFromSliceLeaky(std.json.Value, alloc, r.body.?, .{});
+            const first = body.object.get("writes").?.array.items[0].object;
+            try t.expect(!first.get("currentDocument").?.object.get("exists").?.bool);
+            self.ready.set();
+            try self.release.timedWait(10 * std.time.ns_per_s);
+            const stored = try std.json.parseFromSliceLeaky(std.json.Value, alloc, self.fixture.ballots[0] orelse return error.MissingWinner, .{});
+            try t.expectEqualStrings(stored.object.get("name").?.string, first.get("update").?.object.get("name").?.string);
+            return .{ .status = 409, .body = "" };
+        }
+        fn run(self: *@This(), scope: community.Target, action: community.Action) void {
+            var local = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer local.deinit();
+            var contender = backend.Solutions{ .db = .{ .project = "quill", .transport = .{ .context = self, .send = send } } };
+            const remote = contender.api();
+            _ = remote.perform(remote.context, local.allocator(), scope, action) catch |err| {
+                self.outcome = err;
+                return;
+            };
+        }
+    };
+    var race = Race{ .fixture = &mock };
+    {
+        const thread = try std.Thread.spawn(.{}, Race.run, .{ &race, target, vote });
+        defer thread.join();
+        defer race.release.set();
+        try race.ready.timedWait(10 * std.time.ns_per_s);
+        _ = try service.perform(service.context, a, target, vote);
+    }
+    try t.expectEqual(@as(anyerror, error.Conflict), race.outcome orelse return error.MissingConflict);
+    _ = try service.perform(service.context, a, target, vote);
+    try t.expectEqual(before_vote + 1, mock.base.commits);
+    target.scope.member = peer.member;
     const decision = community.Moderation{ .report = pending.items[0].key, .solution = doc, .expected = report.expected, .outcome = .withdraw, .reason = "The submission requires removal" };
     try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .moderate = decision }));
     mock.moderator = true;
@@ -1232,6 +1309,7 @@ test "annotation partitions prevent private leakage and enforce active class mem
     _ = try service.perform(service.context, a, target, .{ .moderate = decision });
     try t.expectEqual(before_removal + 1, mock.base.commits);
     try t.expect((try service.perform(service.context, a, target, .{ .list = null }))[0].withdrawn);
+    try t.expectError(error.NotFound, service.perform(service.context, a, target, vote));
     try t.expectEqual(0, (try service.perform(service.context, a, target, .recommended)).len);
     try t.expectError(error.NotFound, service.perform(service.context, a, target, .{ .review = judgment }));
     mock.audit = null;

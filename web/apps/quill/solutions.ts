@@ -65,6 +65,7 @@ export class ProblemSolutions extends LitElement {
     recommended = false,
   ) {
     if (this.draft || !this.isConnected) return;
+    this.voted.clear();
     this.audience = audience;
     this.cases = undefined;
     this.classId = classId;
@@ -384,6 +385,30 @@ export class ProblemSolutions extends LitElement {
       </form>
     </details>`;
   }
+  private voted = new Set<string>();
+  private vote(item: Answer) {
+    if (
+      !cloud ||
+      item.mine ||
+      this.audience === "private" ||
+      !["verified", "unreviewed"].includes(item.human)
+    )
+      return nothing;
+    if (this.voted.has(item.digest)) return html`<p>Marked useful</p>`;
+    return html`<button
+      @click=${() =>
+        this.run(async () => {
+          if (!this.isConnected || !this.page?.items.includes(item)) return;
+          await this.request(this.url("/" + item.id + "/vote"), "POST", {
+            expected: item.digest,
+          });
+          this.voted.add(item.digest);
+          this.requestUpdate();
+        })}
+    >
+      Mark useful
+    </button>`;
+  }
   private answer(item: Answer) {
     const body = item.body;
     return html`<section>
@@ -413,7 +438,7 @@ export class ProblemSolutions extends LitElement {
           )}
         </ol>
         <p><strong>Answer</strong> ${body.answer}</p>
-        ${this.report(item)} ${this.review(item)}
+        ${this.vote(item)} ${this.report(item)} ${this.review(item)}
       </details>
     </section>`;
   }
