@@ -11,7 +11,11 @@ const View = struct {
     body: community.Body,
     authorship: enum { community } = .community,
     automated: enum { not_run } = .not_run,
-    human: enum { unreviewed } = .unreviewed,
+    human: []const u8,
+    digest: []const u8,
+    can_review: bool,
+    decision: ?community.Decision,
+    reviewed_ms: ?i64,
 };
 pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Store, uid: []const u8, publication: @import("../catalog/publication.zig").Publication, req: *httpz.Request, res: *httpz.Response) !void {
     const a = req.arena;
@@ -24,6 +28,19 @@ pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Stor
         error.ParentProblemRequired, error.InvalidFormat, error.UnresolvedReference => return error.BadRequest,
         else => return err,
     };
+    if (req.method == .POST) {
+        const raw = req.body() orelse return error.BadRequest;
+        if (raw.len > 16384) return error.BadRequest;
+        const Input = struct { expected: []const u8, decision: community.Decision };
+        const input = std.json.parseFromSliceLeaky(Input, a, raw, .{}) catch return error.BadRequest;
+        if (input.expected.len != 64) return error.BadRequest;
+        var digest: q.Hash = undefined;
+        _ = std.fmt.hexToBytes(&digest, input.expected) catch return error.BadRequest;
+        try input.decision.check();
+        _ = try api.perform(api.context, a, target, .{ .review = .{ .solution = try parseId(req.param("solution")), .expected = digest, .decision = input.decision } });
+        res.status = 204;
+        return;
+    }
     if (req.method == .PUT) {
         const raw = req.body() orelse return error.BadRequest;
         if (raw.len > 65536) return error.BadRequest;
@@ -38,11 +55,12 @@ pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Stor
     if (items.len > community.page_size) return error.InvalidResponse;
     const views = try a.alloc(View, items.len);
     var last = cursor;
-    for (items, views) |item, *view| {
+    for (items, views) |entry, *view| {
+        const item = entry.item;
         try item.check(target);
         if (last) |id| if (std.mem.order(u8, &id, &item.id) != .lt) return error.InvalidResponse;
         last = item.id;
-        view.* = .{ .id = try a.dupe(u8, &std.fmt.bytesToHex(item.id, .lower)), .mine = std.mem.eql(u8, &scope.member, &item.author), .created_ms = item.created_ms, .body = item.body };
+        view.* = .{ .id = try a.dupe(u8, &std.fmt.bytesToHex(item.id, .lower)), .mine = std.mem.eql(u8, &scope.member, &item.author), .created_ms = item.created_ms, .body = item.body, .human = if (entry.review) |r| @tagName(r.decision.outcome) else "unreviewed", .digest = try a.dupe(u8, &std.fmt.bytesToHex(try item.digest(a), .lower)), .can_review = entry.can_review, .decision = if (entry.review) |r| r.decision else null, .reviewed_ms = if (entry.review) |r| r.reviewed_ms else null };
     }
     try res.json(.{ .items = views, .next = if (views.len == community.page_size) views[views.len - 1].id else null, .requires_original = publication.requiresOriginal(), .problem_hash = &std.fmt.bytesToHex(target.problem.content, .lower) }, .{});
 }

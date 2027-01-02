@@ -56,7 +56,7 @@ const Local = struct {
 
     const notes = backend.annotations;
     const community = backend.community;
-    fn solutions(ctx: *anyopaque, a: Allocator, target: community.Target, action: community.Action) ![]const community.Revision {
+    fn solutions(ctx: *anyopaque, a: Allocator, target: community.Target, action: community.Action) ![]const community.Entry {
         const self = get(ctx);
         if (target.scope.visibility != .private or !std.mem.eql(u8, &target.scope.member, &q.hash("local-operator"))) return error.Forbidden;
         self.guard.lock();
@@ -75,6 +75,7 @@ const Local = struct {
             last = item.id;
         }
         const id = switch (action) {
+            .review => return error.Forbidden,
             .list => |after| after orelse .{0} ** 16,
             .put => |item| item.id,
         };
@@ -83,7 +84,10 @@ const Local = struct {
         const exists = i < items.len and std.mem.eql(u8, &items[i].id, &id);
         if (action == .list) {
             if (exists) i += 1;
-            return items[i..@min(items.len, i + community.page_size)];
+            const selected = items[i..@min(items.len, i + community.page_size)];
+            const entries = try a.alloc(community.Entry, selected.len);
+            for (entries, selected) |*entry, item| entry.* = .{ .item = item };
+            return entries;
         }
         try action.put.check(target);
         if (exists) {

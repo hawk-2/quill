@@ -47,7 +47,7 @@ fn decisionKey(a: Allocator, document: q.Id, revision: q.Id, node: q.Id) ![]cons
 fn scopeKey(a: Allocator, document: q.Id, revision: q.Id, subject: q.Id) ![]const u8 {
     return std.fmt.allocPrint(a, "{s}_{s}_{s}", .{ hex(document, .lower), hex(revision, .lower), hex(subject, .lower) });
 }
-fn requireAppointment(tx: fs.Transaction, actor: q.Hash, subject: q.Id, now: i64) !c.Appointment {
+pub fn requireAppointment(tx: fs.Transaction, actor: q.Hash, subject: q.Id, now: i64) !c.Appointment {
     const role_key = try std.fmt.allocPrint(tx.arena, "{s}_{s}", .{ hex(subject, .lower), hex(actor, .lower) });
     const grant = try tx.get(Grant, "reviewer_appointments", role_key) orelse return error.Forbidden;
     const expiry = try grant.fields.expires_ms.as(i64);
@@ -61,6 +61,9 @@ fn assigned(tx: fs.Transaction, actor: q.Hash, document: q.Id, revision: q.Id, n
     const active = try catalog.active(tx, document, revision);
     try active.readable();
     if (!active.original_display or active.original == null) return error.Forbidden;
+    return subjectOf(tx, document);
+}
+pub fn subjectOf(tx: fs.Transaction, document: q.Id) !q.Id {
     const subject = try tx.get(Subject, "document_subjects", &hex(document, .lower)) orelse return error.Forbidden;
     const id = try parseHex(16, subject.fields.subject.stringValue);
     if (!q.validId(id)) return error.InvalidResponse;

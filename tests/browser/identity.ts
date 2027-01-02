@@ -41,6 +41,13 @@ try {
     before = "a".repeat(64);
   let submitted = 0;
   let shared = 0;
+  let reviews = 0;
+  const answers = base + "/problems/" + id.slice(0, -2) + "06/solutions";
+  const decision = {
+    outcome: "verified",
+    reasoning: "Both parts covered.",
+    answer: "Two is correct.",
+  };
   const content = Buffer.from(
     await Bun.file("tests/conformance/compressed.quilldoc").arrayBuffer(),
   );
@@ -54,6 +61,48 @@ try {
     if (url.origin === origin) {
       if (url.pathname.startsWith(base + "/")) {
         assert.equal(req.headers().authorization, "Bearer fixture-token");
+        if (url.pathname.startsWith(answers)) {
+          assert.equal(url.searchParams.get("visibility"), "hunter");
+          if (req.method() === "POST") {
+            assert.equal(url.pathname, answers + "/" + id + "/review");
+            assert.deepEqual(req.postDataJSON(), {
+              expected: before,
+              decision,
+            });
+            reviews++;
+            return route.fulfill({ status: 204 });
+          }
+          assert.equal(url.pathname, answers);
+          return route.fulfill({
+            json: {
+              items: [
+                {
+                  id,
+                  can_review: !reviews,
+                  mine: false,
+                  digest: before,
+                  authorship: "community",
+                  human: reviews ? "verified" : "unreviewed",
+                  automated: "not_run",
+                  decision: reviews ? decision : null,
+                  body: {
+                    steps: [
+                      {
+                        explanation: "Count parts",
+                        justification: "A and B each count once.",
+                      },
+                    ],
+                    answer: "Two",
+                    assumptions: "",
+                    hints: [],
+                  },
+                },
+              ],
+              next: null,
+              requires_original: false,
+            },
+          });
+        }
         if (
           url.pathname === base + "/annotations" ||
           url.pathname.startsWith(base + "/annotations/")
@@ -344,6 +393,23 @@ try {
   await page.getByText("Only me").click();
   await page.getByText("Only my note").waitFor();
   assert.equal(await page.getByText("Study together").count(), 0);
+  const panel = page.locator("quill-solutions").first();
+  await panel.getByText("Solutions", { exact: true }).click();
+  await panel.getByText("Hunter solutions").click();
+  await panel.getByText("Show reasoning and answer").click();
+  await panel.getByText("Review this solution").click();
+  await panel.getByLabel("Assessment of reasoning").fill(decision.reasoning);
+  await panel.getByLabel("Assessment of final answer").fill(decision.answer);
+  await panel.getByText("Record review").click();
+  assert.equal(reviews, 0);
+  await panel
+    .getByRole("combobox", { name: "Decision", exact: true })
+    .selectOption("verified");
+  await panel.getByText("Record review").click();
+  await panel.getByText("Review recorded.").waitFor();
+  await panel.getByText(/community · verified/).waitFor();
+  assert.equal(reviews, 1);
+  assert.equal(await panel.getByText("Review this solution").count(), 0);
   await page.getByRole("button", { name: "Sign out" }).click();
   await login.waitFor();
   await page.goto(origin + "/?code=sample&state=correct");

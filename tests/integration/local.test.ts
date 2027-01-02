@@ -162,13 +162,16 @@ test("local catalog, authorized WASM reads and persistent operator jobs without 
         ).toBe(409);
         const listed = await fetch(solutions, { headers });
         expect(listed.status).toBe(200);
-        expect(await listed.json()).toMatchObject({
+        const entries = await listed.json();
+        expect(entries).toMatchObject({
           items: [
             {
               id,
               mine: true,
               body: submission,
               authorship: "community",
+              can_review: false,
+              decision: null,
               human: "unreviewed",
               automated: "not_run",
             },
@@ -178,6 +181,21 @@ test("local catalog, authorized WASM reads and persistent operator jobs without 
         expect(
           await (await fetch(solutions + "?cursor=" + id, { headers })).json(),
         ).toMatchObject({ items: [] });
+        const assess = (answer: string) =>
+          fetch(revisionUrl + "/review", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              expected: entries.items[0].digest,
+              decision: {
+                outcome: "verified",
+                reasoning: "Both parts counted",
+                answer,
+              },
+            }),
+          });
+        expect((await assess("")).status).toBe(400);
+        expect((await assess("Two is correct")).status).toBe(403);
         const selection = {
           node: "01900000000070008000000000000006",
           start: 0,

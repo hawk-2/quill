@@ -958,8 +958,19 @@ test "annotation partitions prevent private leakage and enforce active class mem
         base: FirestoreFixture,
         saved: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
         wrong_partition: bool = false,
+        review: ?[]const u8 = null,
+        revoked: bool = false,
         fn send(ctx: *anyopaque, a: std.mem.Allocator, r: backend.google.Request) !backend.google.Reply {
             const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (r.method == .GET) {
+                const name = r.path[4..std.mem.indexOfScalar(u8, r.path, '?').?];
+                if (std.mem.indexOf(u8, name, "/document_subjects/") != null) return FirestoreFixture.reply(a, name, .{ .subject = fs.text("01900000000070008000000000000015") });
+                if (std.mem.indexOf(u8, name, "/reviewer_appointments/") != null) return FirestoreFixture.reply(a, name, .{ .expires_ms = try fs.Integer.from(a, 4102444800000), .revoked = fs.flag(self.revoked) });
+                if (std.mem.indexOf(u8, name, "/verification_records/") != null) {
+                    if (self.review) |record| return FirestoreFixture.reply(a, name, .{ .record = fs.text(record) });
+                    return .{ .status = 404, .body = "" };
+                }
+            }
             if (std.mem.endsWith(u8, r.path, ":commit")) {
                 const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
                 const writes = value.object.get("writes").?.array.items;
@@ -969,6 +980,11 @@ test "annotation partitions prevent private leakage and enforce active class mem
                 if (write.get("update")) |doc| {
                     try t.expect(!precondition.get("exists").?.bool);
                     const fields = doc.object.get("fields").?.object;
+                    if (std.mem.indexOf(u8, doc.object.get("name").?.string, "/verification_records/") != null) {
+                        self.review = fields.get("record").?.object.get("stringValue").?.string;
+                        self.base.commits += 1;
+                        return .{ .status = 200, .body = "{\"commitTime\":\"ok\"}" };
+                    }
                     self.saved = .{ .name = doc.object.get("name").?.string, .fields = .{ .record = fs.text(fields.get("record").?.object.get("stringValue").?.string), .partition = fs.text(fields.get("partition").?.object.get("stringValue").?.string) }, .updateTime = "v1" };
                 } else {
                     try t.expectEqualStrings(self.saved.?.name, write.get("delete").?.string);
@@ -1056,8 +1072,27 @@ test "annotation partitions prevent private leakage and enforce active class mem
     try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .put = submission }));
     const page = try service.perform(service.context, a, target, .{ .list = null });
     try t.expectEqual(1, page.len);
-    try t.expectEqual(42, page[0].created_ms);
-    try t.expectEqualStrings("Two", page[0].body.answer);
+    try t.expectEqual(42, page[0].item.created_ms);
+    try t.expectEqualStrings("Two", page[0].item.body.answer);
+    try t.expect(page[0].can_review);
+    var judgment = community.Judgment{ .solution = doc, .expected = try submission.digest(a), .decision = .{ .outcome = .verified, .reasoning = "The steps cover both parts.", .answer = "The count is two." } };
+    target.scope.member = author.member;
+    try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .review = judgment }));
+    target.scope.member = peer.member;
+    judgment.expected[0] ^= 1;
+    try t.expectError(error.SourceChanged, service.perform(service.context, a, target, .{ .review = judgment }));
+    judgment.expected[0] ^= 1;
+    _ = try service.perform(service.context, a, target, .{ .review = judgment });
+    _ = try service.perform(service.context, a, target, .{ .review = judgment });
+    try t.expectEqual(prior + 2, mock.base.commits);
+    const reviewed = (try service.perform(service.context, a, target, .{ .list = null }))[0];
+    try t.expect(!reviewed.can_review);
+    try t.expectEqual(.verified, reviewed.review.?.decision.outcome);
+    try t.expectEqual(peer.member, reviewed.review.?.reviewer);
+    judgment.decision.outcome = .disputed;
+    try t.expectError(error.Conflict, service.perform(service.context, a, target, .{ .review = judgment }));
+    mock.revoked = true;
+    try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .review = judgment }));
     mock.base.in_class = false;
     try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .list = null }));
     target.scope.visibility = .hunter;

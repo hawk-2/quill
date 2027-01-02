@@ -473,3 +473,9 @@ A clean build before this change passed 36/36 steps and 82 tests. After integrat
 A generic problem action callback lets the application attach a problem-specific Lit panel to the reusable reader. The panel loads a selected scope on demand, supports multiple justified steps, shows hints separately and labels unreviewed submissions. Each form keeps one revision ID for retries.
 
 Chromium created and reopened a two-step private solution with a hint against the real loopback server. Local PDF comparison and simulated cloud identity tests passed. Typecheck passed. A second formatting pass fixed wrapping in solutions.ts and lint passed on rerun. Cloud shared solution submission has transport coverage only.
+
+### M7 and M8 — independent human solution review
+
+The first independent review of a shared solution binds an appointed reviewer, subject, timestamp, assessments of reasoning and answer and a digest of the entire immutable revision. Version 1 uses server-serialized JSON for the digest. The API rechecks permissions and the browser requires an explicit outcome. Private solutions remain outside this workflow. Further dispute resolution and recommendation ordering are pending.
+
+Hosted checks on 23ce254 passed both jobs (53167352388). For this change local zig build test api local passed 30/30 steps and 82 tests. Firestore fixtures exercised stale digests, self review, revocation, idempotency and conflicts. Seven integration tests passed with 104 assertions including private review denial. After fixing the decision selector to use its accessible role, Chromium passed simulated cloud and local reader tests. Typecheck and lint passed. No live GCP activity.

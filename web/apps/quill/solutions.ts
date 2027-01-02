@@ -2,6 +2,9 @@ import { LitElement, html, nothing } from "lit";
 import { cloud } from "./identity";
 
 interface Answer {
+  digest: string;
+  can_review: boolean;
+  decision: { answer: string; reasoning: string; outcome: string } | null;
   id: string;
   mine: boolean;
   authorship: string;
@@ -140,6 +143,65 @@ export class ProblemSolutions extends LitElement {
       </button>
     </form>`;
   }
+  private review(item: Answer) {
+    if (item.decision)
+      return html`<section>
+        <h4>Reviewer assessment</h4>
+        <p>${item.decision.reasoning}</p>
+        <p>${item.decision.answer}</p>
+      </section>`;
+    if (!cloud || !item.can_review || item.mine || this.audience === "private")
+      return nothing;
+    return html`<details>
+      <summary>Review this solution</summary>
+      <form
+        @submit=${(event: SubmitEvent) => {
+          event.preventDefault();
+          const fields = new FormData(event.currentTarget as HTMLFormElement);
+          void this.run(async () => {
+            if (!this.isConnected || !this.page?.items.includes(item)) return;
+            const decision = Object.fromEntries(fields);
+            await this.request(this.url("/" + item.id + "/review"), "POST", {
+              expected: item.digest,
+              decision,
+            });
+            if (!this.isConnected) return;
+            await this.load(this.audience, this.classId);
+            this.message = "Review recorded.";
+            this.requestUpdate();
+          });
+        }}
+      >
+        <label
+          >Assessment of reasoning<textarea
+            name="reasoning"
+            required
+            maxlength="2048"
+          ></textarea>
+        </label>
+        <label
+          >Assessment of final answer<textarea
+            name="answer"
+            required
+            maxlength="2048"
+          ></textarea>
+        </label>
+        <label
+          >Decision<select name="outcome" required>
+            <option value="">Choose a decision</option>
+            <option value="verified">Verified</option>
+            <option value="disputed">Disputed</option>
+            <option value="rejected">Rejected</option>
+          </select></label
+        >
+        <p>
+          This records your assessment for this exact revision. It cannot be
+          edited here.
+        </p>
+        <button>Record review</button>
+      </form>
+    </details>`;
+  }
   private answer(item: Answer) {
     const body = item.body;
     return html`<section>
@@ -169,6 +231,7 @@ export class ProblemSolutions extends LitElement {
           )}
         </ol>
         <p><strong>Answer</strong> ${body.answer}</p>
+        ${this.review(item)}
       </details>
     </section>`;
   }

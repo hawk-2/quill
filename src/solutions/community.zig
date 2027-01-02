@@ -85,6 +85,12 @@ pub const Revision = struct {
         try self.body.check();
     }
 
+    pub fn digest(self: Revision, a: std.mem.Allocator) !q.Hash {
+        const bytes = try std.json.Stringify.valueAlloc(a, self, .{});
+        defer a.free(bytes);
+        return q.hash(bytes);
+    }
+
     pub fn retry(self: Revision, a: std.mem.Allocator, other: Revision) !void {
         var candidate = other;
         candidate.created_ms = self.created_ms;
@@ -96,5 +102,34 @@ pub const Revision = struct {
     }
 };
 pub const page_size = 4;
-pub const Action = union(enum) { put: Revision, list: ?q.Id };
-pub const Api = struct { context: *anyopaque, perform: *const fn (*anyopaque, std.mem.Allocator, Target, Action) anyerror![]const Revision };
+pub const Action = union(enum) { put: Revision, list: ?q.Id, review: Judgment };
+pub const Api = struct { context: *anyopaque, perform: *const fn (*anyopaque, std.mem.Allocator, Target, Action) anyerror![]const Entry };
+
+pub const Decision = struct {
+    outcome: enum { verified, disputed, rejected },
+    reasoning: []const u8,
+    answer: []const u8,
+
+    pub fn check(self: Decision) !void {
+        var remaining: usize = 4096;
+        try checkText(self.reasoning, 2048, &remaining);
+        try checkText(self.answer, 2048, &remaining);
+    }
+};
+pub const Review = struct {
+    solution: q.Id,
+    digest: q.Hash,
+    reviewer: q.Hash,
+    subject: q.Id,
+    reviewed_ms: i64,
+    decision: Decision,
+    version: u8,
+
+    pub fn check(self: Review, a: std.mem.Allocator, item: Revision) !void {
+        if (self.version != 1 or !q.validId(self.subject) or self.reviewed_ms < item.created_ms or std.mem.allEqual(u8, &self.reviewer, 0) or equal(u8, &self.reviewer, &item.author)) return error.InvalidReview;
+        try self.decision.check();
+        if (!equal(u8, &self.solution, &item.id) or !equal(u8, &self.digest, &try item.digest(a))) return error.SourceChanged;
+    }
+};
+pub const Entry = struct { item: Revision, review: ?Review = null, can_review: bool = false };
+pub const Judgment = struct { solution: q.Id, expected: q.Hash, decision: Decision };
