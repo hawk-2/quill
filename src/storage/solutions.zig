@@ -19,7 +19,7 @@ pub const Solutions = struct {
     db: fs.Firestore,
 
     pub fn api(self: *Solutions) community.Api {
-        return .{ .context = self, .perform = perform };
+        return .{ .context = self, .perform = perform, .queue = queue };
     }
 
     fn perform(ctx: *anyopaque, a: Allocator, target: community.Target, action: community.Action) ![]const community.Entry {
@@ -27,7 +27,7 @@ pub const Solutions = struct {
         const partition = try target.partition();
         var tx = try self.db.begin(a);
         defer tx.abort();
-        try scoped.authorize(tx, target.scope);
+        const moderator = try scoped.authorize(tx, target.scope);
         if (action == .report) {
             try report(&tx, target, action.report);
             return &.{};
@@ -45,7 +45,7 @@ pub const Solutions = struct {
             for (items, docs) |*entry, doc| {
                 const item = try decode(tx, target, doc);
                 const saved = if (target.scope.visibility == .private) null else try readReview(tx, item);
-                entry.* = .{ .item = item, .review = saved, .can_review = eligible and saved == null and !equal(u8, &item.author, &target.scope.member) };
+                entry.* = .{ .item = item, .can_moderate = moderator and target.scope.visibility != .private, .review = saved, .can_review = eligible and saved == null and !equal(u8, &item.author, &target.scope.member) };
                 if (last) |id| if (std.mem.order(u8, &id, &item.id) != .lt) return error.InvalidResponse;
                 last = item.id;
             }
@@ -183,4 +183,35 @@ fn report(tx: *fs.Transaction, target: community.Target, issue: community.Report
     const record = ReportRecord{ .partition = partition, .reporter = actor, .submitted_ms = std.time.milliTimestamp(), .issue = issue };
     const fields = scoped.Fields{ .partition = fs.text(&std.fmt.bytesToHex(partition, .lower)), .record = fs.text(try std.json.Stringify.valueAlloc(a, record, .{})) };
     try tx.commit(.{.{ .update = .{ .name = try tx.db.name(a, reports, &id), .fields = fields }, .currentDocument = .{ .exists = false } }});
+}
+
+fn queue(ctx: *anyopaque, a: Allocator, target: community.Target, after: ?q.Hash) !community.Queue {
+    const self: *Solutions = @ptrCast(@alignCast(ctx));
+    if (target.scope.visibility == .private) return error.Forbidden;
+    const partition = try target.partition();
+    var tx = try self.db.begin(a);
+    defer tx.abort();
+    if (!try scoped.authorize(tx, target.scope)) return error.Forbidden;
+    const rows = try scoped.pageFrom(tx, reports, partition, if (after) |key| &std.fmt.bytesToHex(key, .lower) else null, community.page_size);
+    const cases = try a.alloc(community.Case, rows.len);
+    var last = after;
+    var count: usize = 0;
+    for (rows) |row| {
+        const record = try std.json.parseFromSliceLeaky(ReportRecord, a, row.fields.record.stringValue, .{});
+        try record.issue.check();
+        const id = record.issue.solution;
+        const key = q.hash(&(partition ++ id ++ record.reporter));
+        const name = try tx.db.name(a, reports, &std.fmt.bytesToHex(key, .lower));
+        if (!equal(u8, row.name, name) or !equal(u8, &partition, &record.partition) or !equal(u8, row.fields.partition.stringValue, &std.fmt.bytesToHex(partition, .lower)) or std.mem.allEqual(u8, &record.reporter, 0)) return error.InvalidResponse;
+        if (last) |prev| if (std.mem.order(u8, &prev, &key) != .lt) return error.InvalidResponse;
+        last = key;
+        if (equal(u8, &record.reporter, &target.scope.member)) continue;
+        const source = try tx.get(scoped.Fields, collection, try scoped.key(a, partition, id)) orelse return error.InvalidResponse;
+        const item = try decode(tx, target, source);
+        if (!equal(u8, &record.issue.expected, &try item.digest(a)) or record.submitted_ms < item.created_ms or equal(u8, &item.author, &record.reporter)) return error.InvalidResponse;
+        if (equal(u8, &item.author, &target.scope.member)) continue;
+        cases[count] = .{ .key = key, .item = item, .issue = record.issue, .submitted_ms = record.submitted_ms };
+        count += 1;
+    }
+    return .{ .items = cases[0..count], .next = if (rows.len == community.page_size) last else null };
 }

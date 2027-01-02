@@ -497,3 +497,9 @@ Local zig build test api local passed 30/30 steps and 82 tests after renaming a 
 Class and Hunter participants can submit one reasoned report per solution revision. An opaque key binds the member, permission partition and solution. The transaction rechecks membership and publication, rejects self-reporting, compares the immutable digest and uses create-only writes. Reports remain separate from ranking, reputation and public responses.
 
 Local zig build test api local passed 30/30 steps and 82 tests after correcting an array-to-slice conversion. Seven Bun integration tests passed with 108 assertions, including malformed and forbidden local submissions. Simulated Chromium, typecheck and lint passed. Moderator triage and decisions remain pending.
+
+### M7 and M8 — restricted report queue
+
+The moderator view scans up to four reports from the current problem and shared scope, checks each against its immutable solution and excludes the actor's own reports and submissions. Returned cases omit user identifiers. The browser can close or page the queue.
+
+A clean zig build test api local validation-worker wasm passed 36/36 steps and 82 tests, including moderator access, conflict exclusions, cursor ordering and class revocation. Isolated Chromium and typecheck passed. No production role assignment or live access test.

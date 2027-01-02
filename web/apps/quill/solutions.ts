@@ -2,6 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { cloud } from "./identity";
 
 interface Answer {
+  can_moderate: boolean;
   digest: string;
   can_review: boolean;
   decision: { answer: string; reasoning: string; outcome: string } | null;
@@ -16,6 +17,14 @@ interface Answer {
     assumptions: string;
     hints: string[];
   };
+}
+interface ReportCase {
+  key: string;
+  solution: string;
+  digest: string;
+  category: string;
+  reason: string;
+  body: Answer["body"];
 }
 interface Page {
   items: Answer[];
@@ -57,6 +66,7 @@ export class ProblemSolutions extends LitElement {
   ) {
     if (this.draft || !this.isConnected) return;
     this.audience = audience;
+    this.cases = undefined;
     this.classId = classId;
     this.message = "";
     this.page = undefined;
@@ -151,6 +161,79 @@ export class ProblemSolutions extends LitElement {
         Cancel
       </button>
     </form>`;
+  }
+  private cases?: { items: ReportCase[]; next: string | null };
+  private async loadCases(cursor = "") {
+    if (
+      !this.isConnected ||
+      this.draft ||
+      !this.page?.items.some((item) => item.can_moderate)
+    )
+      return;
+    this.cases = undefined;
+    this.requestUpdate();
+    this.cases = await this.request<NonNullable<ProblemSolutions["cases"]>>(
+      this.url("", cursor) + "&view=reports",
+    );
+    this.requestUpdate();
+  }
+  private reportQueue() {
+    if (
+      !cloud ||
+      this.audience === "private" ||
+      this.draft ||
+      !this.page?.items.some((item) => item.can_moderate)
+    )
+      return nothing;
+    const next = this.cases?.next;
+    return html`<section>
+      <button @click=${() => this.run(() => this.loadCases())}>
+        View reports
+      </button>
+      ${this.cases
+        ? html`
+            <button
+              @click=${() => {
+                this.cases = undefined;
+                this.requestUpdate();
+              }}
+            >
+              Close reports
+            </button>
+            ${this.cases.items.length === 0
+              ? html`<p>No reports on this page.</p>`
+              : nothing}
+            ${this.cases.items.map(
+              (record) =>
+                html`<section>
+                  <h4>Reported for ${record.category}</h4>
+                  <p>${record.reason}</p>
+                  <p>${record.body.assumptions}</p>
+                  <ol>
+                    ${record.body.steps.map(
+                      (step) =>
+                        html`<li>
+                          <p>${step.explanation}</p>
+                          <p>${step.justification}</p>
+                        </li>`,
+                    )}
+                  </ol>
+                  <p><strong>Answer</strong> ${record.body.answer}</p>
+                  ${record.body.hints.map(
+                    (hint) => html`<p>Hint · ${hint}</p>`,
+                  )}
+                </section>`,
+            )}
+            ${next
+              ? html`<button
+                  @click=${() => this.run(() => this.loadCases(next))}
+                >
+                  More reports
+                </button>`
+              : nothing}
+          `
+        : nothing}
+    </section>`;
   }
   private report(item: Answer) {
     if (!cloud || item.mine || this.audience === "private") return nothing;
@@ -339,6 +422,7 @@ export class ProblemSolutions extends LitElement {
                   ? "Hunter"
                   : "Class " + this.classId}
             </h3>
+            ${this.reportQueue()}
             ${!this.draft && this.audience !== "private"
               ? html`<p>
                     ${this.recommended
@@ -366,6 +450,7 @@ export class ProblemSolutions extends LitElement {
               : html`
                   <button
                     @click=${() => {
+                      this.cases = undefined;
                       this.draft = this.newId();
                       this.count = 1;
                       this.requestUpdate();

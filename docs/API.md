@@ -206,3 +206,7 @@ An accepted correction or verified community solution creates a reputation_event
 POST to the shared solution path followed by `/report` in the same class or Hunter scope. Include the listed digest as expected, a category (incorrect, abuse, privacy or other) and a nonblank reason up to 2048 UTF-8 bytes. Do not include personal information.
 
 Each member can file one immutable report per shared solution. Submitters cannot report their own work. An identical retry returns 204. Changed content at the same report key returns 409 and a stale solution digest returns 412. The reports collection contains sensitive audit data and must be accessible only to the backend. Reporting by itself neither removes the solution nor earns reputation.
+
+### Restricted report queue
+
+A moderator with current access to a shared problem can request `view=reports` on the solutions collection. The server checks the active revision and class membership inside the read transaction. It scans up to four reports and withholds reports involving the moderator as author or reporter. Responses include an opaque case key, submission time, category, reason and the exact solution content. Reporter and author identifiers stay internal. Pass next as cursor until null even on an empty page. Never log free-text reports.

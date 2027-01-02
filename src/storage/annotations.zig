@@ -40,7 +40,7 @@ pub const Annotations = struct {
         const partition = try scope.partition();
         var tx = try self.db.begin(a);
         defer tx.abort();
-        try scoped.authorize(tx, scope);
+        _ = try scoped.authorize(tx, scope);
         const id = switch (action) {
             .list => |after| return list(tx, scope, partition, after),
             .put => |note| blk: {

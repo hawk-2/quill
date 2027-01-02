@@ -103,7 +103,7 @@ pub const Revision = struct {
 };
 pub const page_size = 4;
 pub const Action = union(enum) { put: Revision, list: ?q.Id, recommended, report: Report, review: Judgment };
-pub const Api = struct { context: *anyopaque, perform: *const fn (*anyopaque, std.mem.Allocator, Target, Action) anyerror![]const Entry };
+pub const Api = struct { queue: ?*const fn (*anyopaque, std.mem.Allocator, Target, ?q.Hash) anyerror!Queue = null, context: *anyopaque, perform: *const fn (*anyopaque, std.mem.Allocator, Target, Action) anyerror![]const Entry };
 
 pub const Decision = struct {
     outcome: enum { verified, disputed, rejected },
@@ -131,7 +131,7 @@ pub const Review = struct {
         if (!equal(u8, &self.solution, &item.id) or !equal(u8, &self.digest, &try item.digest(a))) return error.SourceChanged;
     }
 };
-pub const Entry = struct { item: Revision, review: ?Review = null, can_review: bool = false };
+pub const Entry = struct { can_moderate: bool = false, item: Revision, review: ?Review = null, can_review: bool = false };
 pub const Judgment = struct { solution: q.Id, expected: q.Hash, decision: Decision };
 
 pub const Report = struct {
@@ -146,3 +146,6 @@ pub const Report = struct {
         try checkText(self.reason, 2048, &left);
     }
 };
+
+pub const Case = struct { key: q.Hash, item: Revision, issue: Report, submitted_ms: i64 };
+pub const Queue = struct { items: []const Case, next: ?q.Hash };

@@ -981,6 +981,7 @@ test "annotation partitions prevent private leakage and enforce active class mem
         saved: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
         rank: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
         report_doc: ?[]const u8 = null,
+        moderator: bool = false,
         wrong_partition: bool = false,
         review: ?[]const u8 = null,
         revoked: bool = false,
@@ -988,6 +989,7 @@ test "annotation partitions prevent private leakage and enforce active class mem
             const self: *@This() = @ptrCast(@alignCast(ctx));
             if (r.method == .GET) {
                 const name = r.path[4..std.mem.indexOfScalar(u8, r.path, '?').?];
+                if (std.mem.indexOf(u8, name, "/memberships/") != null and self.moderator) return FirestoreFixture.reply(a, name, .{ .state = fs.text("approved"), .moderator = fs.flag(true) });
                 if (std.mem.indexOf(u8, name, "/reports/") != null) return if (self.report_doc) |data| .{ .status = 200, .body = data } else .{ .status = 404, .body = "" };
                 if (std.mem.indexOf(u8, name, "/document_subjects/") != null) return FirestoreFixture.reply(a, name, .{ .subject = fs.text("01900000000070008000000000000015") });
                 if (std.mem.indexOf(u8, name, "/reviewer_appointments/") != null) return FirestoreFixture.reply(a, name, .{ .expires_ms = try fs.Integer.from(a, 4102444800000), .revoked = fs.flag(self.revoked) });
@@ -1047,6 +1049,10 @@ test "annotation partitions prevent private leakage and enforce active class mem
                 try t.expectEqualStrings("a+/=", value.object.get("transaction").?.string);
                 const query = value.object.get("structuredQuery").?.object;
                 const p = query.get("where").?.object.get("fieldFilter").?.object.get("value").?.object.get("stringValue").?.string;
+                if (std.mem.eql(u8, query.get("from").?.array.items[0].object.get("collectionId").?.string, "reports")) {
+                    const doc = try std.json.parseFromSliceLeaky(std.json.Value, a, self.report_doc.?, .{});
+                    return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, .{.{ .document = doc }}, .{}) };
+                }
                 if (std.mem.eql(u8, query.get("from").?.array.items[0].object.get("collectionId").?.string, "solution_recommendations")) {
                     try t.expectEqualStrings("__name__", query.get("orderBy").?.array.items[0].object.get("field").?.object.get("fieldPath").?.string);
                     if (self.rank) |doc| if (std.mem.eql(u8, p, doc.fields.partition.stringValue)) return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, .{.{ .document = doc }}, .{}) };
@@ -1136,6 +1142,23 @@ test "annotation partitions prevent private leakage and enforce active class mem
     _ = try service.perform(service.context, a, target, .{ .report = report });
     _ = try service.perform(service.context, a, target, .{ .report = report });
     try t.expectEqual(before_report + 1, mock.base.commits);
+    const queue = service.queue.?;
+    try t.expectError(error.Forbidden, queue(service.context, a, target, null));
+    mock.moderator = true;
+    try t.expectEqual(0, (try queue(service.context, a, target, null)).items.len);
+    target.scope.member = author.member;
+    try t.expectEqual(0, (try queue(service.context, a, target, null)).items.len);
+    target.scope.member = .{8} ** 32;
+    const pending = try queue(service.context, a, target, null);
+    try t.expectEqual(1, pending.items.len);
+    try t.expectEqualStrings(report.reason, pending.items[0].issue.reason);
+    try t.expectEqualStrings("Two", pending.items[0].item.body.answer);
+    try t.expectError(error.InvalidResponse, queue(service.context, a, target, pending.items[0].key));
+    mock.base.in_class = false;
+    try t.expectError(error.Forbidden, queue(service.context, a, target, null));
+    mock.base.in_class = true;
+    mock.moderator = false;
+    target.scope.member = peer.member;
     var conflict = report;
     conflict.reason = "Changed";
     try t.expectError(error.Conflict, service.perform(service.context, a, target, .{ .report = conflict }));

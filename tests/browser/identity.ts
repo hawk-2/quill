@@ -83,12 +83,40 @@ try {
             return route.fulfill({ status: 204 });
           }
           assert.equal(url.pathname, answers);
+          if (url.searchParams.get("view") === "reports")
+            return route.fulfill({
+              json: {
+                items: [
+                  {
+                    key: before,
+                    solution: id,
+                    digest: before,
+                    category: "incorrect",
+                    reason: "Review the second step",
+                    body: {
+                      steps: [
+                        {
+                          explanation: "Count parts",
+                          justification: "No overlap",
+                        },
+                      ],
+                      answer: "Two",
+                      assumptions: "",
+                      hints: [],
+                    },
+                  },
+                ],
+                next: null,
+                requires_original: false,
+              },
+            });
           return route.fulfill({
             json: {
               items: [
                 {
                   id,
                   can_review: !reviews && !url.searchParams.has("view"),
+                  can_moderate: !url.searchParams.has("view"),
                   mine: false,
                   digest: before,
                   authorship: "community",
@@ -427,6 +455,10 @@ try {
   assert.equal(await panel.getByText("Review this solution").count(), 0);
   await panel.getByText("Show all submissions").click();
   await panel.getByText("Show recommendations").waitFor();
+  await panel.getByText("View reports").click();
+  await panel.getByText("Review the second step").waitFor();
+  await panel.getByText("Close reports").click();
+  assert.equal(await panel.getByText("Review the second step").count(), 0);
   await panel.getByText("Show reasoning and answer").click();
   await panel.getByText("Review this solution").click();
   await panel.getByLabel("Assessment of reasoning").fill(decision.reasoning);
