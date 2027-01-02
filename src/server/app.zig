@@ -142,6 +142,7 @@ pub const App = struct {
         router.get(answers, solution, .{});
         router.put(answers ++ "/:solution", solution, .{});
         router.post(answers ++ "/:solution/review", solution, .{});
+        router.post(answers ++ "/:solution/report", solution, .{});
         const notes = "/v1/documents/:document/revisions/:revision/annotations";
         router.get(notes, annotation, .{});
         router.put(notes ++ "/:annotation", annotation, .{});

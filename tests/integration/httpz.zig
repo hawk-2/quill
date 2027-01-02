@@ -980,6 +980,7 @@ test "annotation partitions prevent private leakage and enforce active class mem
         base: FirestoreFixture,
         saved: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
         rank: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
+        report_doc: ?[]const u8 = null,
         wrong_partition: bool = false,
         review: ?[]const u8 = null,
         revoked: bool = false,
@@ -987,6 +988,7 @@ test "annotation partitions prevent private leakage and enforce active class mem
             const self: *@This() = @ptrCast(@alignCast(ctx));
             if (r.method == .GET) {
                 const name = r.path[4..std.mem.indexOfScalar(u8, r.path, '?').?];
+                if (std.mem.indexOf(u8, name, "/reports/") != null) return if (self.report_doc) |data| .{ .status = 200, .body = data } else .{ .status = 404, .body = "" };
                 if (std.mem.indexOf(u8, name, "/document_subjects/") != null) return FirestoreFixture.reply(a, name, .{ .subject = fs.text("01900000000070008000000000000015") });
                 if (std.mem.indexOf(u8, name, "/reviewer_appointments/") != null) return FirestoreFixture.reply(a, name, .{ .expires_ms = try fs.Integer.from(a, 4102444800000), .revoked = fs.flag(self.revoked) });
                 if (std.mem.indexOf(u8, name, "/verification_records/") != null) {
@@ -998,6 +1000,13 @@ test "annotation partitions prevent private leakage and enforce active class mem
                 const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
                 const writes = value.object.get("writes").?.array.items;
                 const first = if (writes[0].object.get("update")) |update| update.object.get("name").?.string else "";
+                if (std.mem.indexOf(u8, first, "/reports/") != null) {
+                    try t.expectEqual(1, writes.len);
+                    try t.expect(!writes[0].object.get("currentDocument").?.object.get("exists").?.bool);
+                    self.report_doc = try std.json.Stringify.valueAlloc(a, .{ .name = first, .fields = writes[0].object.get("update").?.object.get("fields").?, .updateTime = "v1" }, .{});
+                    self.base.commits += 1;
+                    return .{ .status = 200, .body = "{\"commitTime\":\"ok\"}" };
+                }
                 const grading = std.mem.indexOf(u8, first, "/verification_records/") != null;
                 const creating = std.mem.indexOf(u8, first, "/solution_revisions/") != null;
                 if (grading) {
@@ -1119,6 +1128,19 @@ test "annotation partitions prevent private leakage and enforce active class mem
     try t.expectEqual(42, page[0].item.created_ms);
     try t.expectEqualStrings("Two", page[0].item.body.answer);
     try t.expect(page[0].can_review);
+    const report = community.Report{ .solution = doc, .expected = try submission.digest(a), .category = .incorrect, .reason = "Check the count" };
+    const before_report = mock.base.commits;
+    target.scope.member = author.member;
+    try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .report = report }));
+    target.scope.member = peer.member;
+    _ = try service.perform(service.context, a, target, .{ .report = report });
+    _ = try service.perform(service.context, a, target, .{ .report = report });
+    try t.expectEqual(before_report + 1, mock.base.commits);
+    var conflict = report;
+    conflict.reason = "Changed";
+    try t.expectError(error.Conflict, service.perform(service.context, a, target, .{ .report = conflict }));
+    conflict.expected[0] ^= 1;
+    try t.expectError(error.SourceChanged, service.perform(service.context, a, target, .{ .report = conflict }));
     const initial = mock.rank.?;
     try t.expect((try service.perform(service.context, a, target, .recommended))[0].review == null);
     var judgment = community.Judgment{ .solution = doc, .expected = try submission.digest(a), .decision = .{ .outcome = .verified, .reasoning = "The steps cover both parts.", .answer = "The count is two." } };
@@ -1130,7 +1152,7 @@ test "annotation partitions prevent private leakage and enforce active class mem
     judgment.expected[0] ^= 1;
     _ = try service.perform(service.context, a, target, .{ .review = judgment });
     _ = try service.perform(service.context, a, target, .{ .review = judgment });
-    try t.expectEqual(prior + 2, mock.base.commits);
+    try t.expectEqual(prior + 3, mock.base.commits);
     const reviewed = (try service.perform(service.context, a, target, .{ .list = null }))[0];
     try t.expect(!reviewed.can_review);
     try t.expectEqual(.verified, reviewed.review.?.decision.outcome);

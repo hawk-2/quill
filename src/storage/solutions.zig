@@ -28,6 +28,10 @@ pub const Solutions = struct {
         var tx = try self.db.begin(a);
         defer tx.abort();
         try scoped.authorize(tx, target.scope);
+        if (action == .report) {
+            try report(&tx, target, action.report);
+            return &.{};
+        }
         if (action == .recommended) return recommended(tx, target, partition);
         if (action == .review) {
             try review(&tx, target, action.review);
@@ -146,4 +150,37 @@ fn recommended(tx: fs.Transaction, target: community.Target, partition: q.Hash) 
         entry.* = .{ .item = item, .review = assessment };
     }
     return result;
+}
+
+const reports = "reports";
+const ReportRecord = struct {
+    partition: q.Hash,
+    reporter: q.Hash,
+    submitted_ms: i64,
+    issue: community.Report,
+};
+
+// One immutable report per member and solution, with an opaque, scoped
+// identifier. A report is not a decision and cannot change recommendations.
+fn report(tx: *fs.Transaction, target: community.Target, issue: community.Report) !void {
+    if (target.scope.visibility == .private) return error.Forbidden;
+    try issue.check();
+    const a = tx.arena;
+    const partition = try target.partition();
+    const key = try scoped.key(a, partition, issue.solution);
+    const doc = try tx.get(scoped.Fields, collection, key) orelse return error.NotFound;
+    const item = try decode(tx.*, target, doc);
+    const actor = target.scope.member;
+    if (equal(u8, &item.author, &actor)) return error.Forbidden;
+    if (!equal(u8, &issue.expected, &try item.digest(a))) return error.SourceChanged;
+    const id = std.fmt.bytesToHex(q.hash(&(partition ++ issue.solution ++ actor)), .lower);
+    if (try tx.get(scoped.Fields, reports, &id)) |existing| {
+        const saved = try std.json.parseFromSliceLeaky(ReportRecord, a, existing.fields.record.stringValue, .{});
+        if (!equal(u8, &saved.partition, &partition) or !equal(u8, &saved.reporter, &actor) or !equal(u8, &saved.issue.solution, &issue.solution) or !equal(u8, &saved.issue.expected, &issue.expected)) return error.InvalidResponse;
+        if (saved.issue.category != issue.category or !equal(u8, saved.issue.reason, issue.reason)) return error.Conflict;
+        return;
+    }
+    const record = ReportRecord{ .partition = partition, .reporter = actor, .submitted_ms = std.time.milliTimestamp(), .issue = issue };
+    const fields = scoped.Fields{ .partition = fs.text(&std.fmt.bytesToHex(partition, .lower)), .record = fs.text(try std.json.Stringify.valueAlloc(a, record, .{})) };
+    try tx.commit(.{.{ .update = .{ .name = try tx.db.name(a, reports, &id), .fields = fields }, .currentDocument = .{ .exists = false } }});
 }

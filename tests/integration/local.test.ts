@@ -181,6 +181,18 @@ test("local catalog, authorized WASM reads and persistent operator jobs without 
         expect(
           await (await fetch(solutions + "?cursor=" + id, { headers })).json(),
         ).toMatchObject({ items: [] });
+        const report = (reason: string) =>
+          fetch(revisionUrl + "/report", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              expected: entries.items[0].digest,
+              category: "privacy",
+              reason,
+            }),
+          });
+        expect((await report("")).status).toBe(400);
+        expect((await report("Personal details")).status).toBe(403);
         const assess = (answer: string) =>
           fetch(revisionUrl + "/review", {
             method: "POST",

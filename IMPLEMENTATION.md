@@ -491,3 +491,9 @@ Local zig build test api local passed 30/30 steps and 82 tests. Transport tests 
 Accepted corrections and verified solutions now atomically create a source-keyed event with reviewer attribution and increment global and subject counts. The signed-in member can view personal counts across subjects or for one compact subject ID. Weights are configurable with no assumed points or automatic role assignment.
 
 Local zig build test api local passed 30/30 steps and 82 tests after renaming a shadowed test variable. Firestore fixtures checked event keys, beneficiaries and both transforms. Loopback tests checked authentication, subject selection, missing counts, malformed IDs and weighted totals. Simulated Chromium, typecheck and lint passed. Live projection rebuilds, reversals, votes, reports and moderation remain pending.
+
+### M7 and M8 — shared solution reports
+
+Class and Hunter participants can submit one reasoned report per solution revision. An opaque key binds the member, permission partition and solution. The transaction rechecks membership and publication, rejects self-reporting, compares the immutable digest and uses create-only writes. Reports remain separate from ranking, reputation and public responses.
+
+Local zig build test api local passed 30/30 steps and 82 tests after correcting an array-to-slice conversion. Seven Bun integration tests passed with 108 assertions, including malformed and forbidden local submissions. Simulated Chromium, typecheck and lint passed. Moderator triage and decisions remain pending.

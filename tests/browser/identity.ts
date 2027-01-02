@@ -42,6 +42,7 @@ try {
   let submitted = 0;
   let shared = 0;
   let reviews = 0;
+  let reports = 0;
   const answers = base + "/problems/" + id.slice(0, -2) + "06/solutions";
   const decision = {
     outcome: "verified",
@@ -64,6 +65,15 @@ try {
         if (url.pathname.startsWith(answers)) {
           assert.equal(url.searchParams.get("visibility"), "hunter");
           if (req.method() === "POST") {
+            if (url.pathname === answers + "/" + id + "/report") {
+              assert.deepEqual(req.postDataJSON(), {
+                expected: before,
+                category: "incorrect",
+                reason: "Check the count",
+              });
+              reports++;
+              return route.fulfill({ status: 204 });
+            }
             assert.equal(url.pathname, answers + "/" + id + "/review");
             assert.deepEqual(req.postDataJSON(), {
               expected: before,
@@ -430,6 +440,15 @@ try {
   await panel.getByText("Review recorded.").waitFor();
   await panel.getByText(/community · verified/).waitFor();
   assert.equal(reviews, 1);
+  await panel.getByText("Show reasoning and answer").click();
+  await panel.getByText("Report solution").click();
+  await panel
+    .getByRole("combobox", { name: "Issue" })
+    .selectOption("incorrect");
+  await panel.getByLabel("Reason for report").fill("Check the count");
+  await panel.getByText("Send report").click();
+  await panel.getByText("Report submitted for review.").waitFor();
+  assert.equal(reports, 1);
   assert.equal(await panel.getByText("Review this solution").count(), 0);
   await page.getByRole("button", { name: "Sign out" }).click();
   await login.waitFor();

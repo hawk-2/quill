@@ -152,6 +152,52 @@ export class ProblemSolutions extends LitElement {
       </button>
     </form>`;
   }
+  private report(item: Answer) {
+    if (!cloud || item.mine || this.audience === "private") return nothing;
+    return html`<details>
+      <summary>Report solution</summary>
+      <form
+        @submit=${(event: SubmitEvent) => {
+          event.preventDefault();
+          const form = event.currentTarget as HTMLFormElement;
+          const fields = new FormData(form);
+          void this.run(async () => {
+            if (!this.isConnected || !this.page?.items.includes(item)) return;
+            await this.request(this.url("/" + item.id + "/report"), "POST", {
+              expected: item.digest,
+              category: fields.get("category"),
+              reason: fields.get("reason"),
+            });
+            form.reset();
+            this.message = "Report submitted for review.";
+            this.requestUpdate();
+          });
+        }}
+      >
+        <label
+          >Issue<select name="category" required>
+            <option value="">Choose an issue</option>
+            <option value="incorrect">Incorrect reasoning or answer</option>
+            <option value="abuse">Abuse</option>
+            <option value="privacy">Privacy</option>
+            <option value="other">Other</option>
+          </select></label
+        >
+        <label
+          >Reason for report<textarea
+            name="reason"
+            maxlength="2048"
+            required
+          ></textarea>
+        </label>
+        <p>
+          Describe the issue without including personal information. You can
+          submit one report per solution.
+        </p>
+        <button>Send report</button>
+      </form>
+    </details>`;
+  }
   private review(item: Answer) {
     if (item.decision)
       return html`<section>
@@ -240,7 +286,7 @@ export class ProblemSolutions extends LitElement {
           )}
         </ol>
         <p><strong>Answer</strong> ${body.answer}</p>
-        ${this.review(item)}
+        ${this.report(item)} ${this.review(item)}
       </details>
     </section>`;
   }

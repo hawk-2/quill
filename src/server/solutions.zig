@@ -31,11 +31,18 @@ pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Stor
     if (req.method == .POST) {
         const raw = req.body() orelse return error.BadRequest;
         if (raw.len > 16384) return error.BadRequest;
+        if (std.mem.endsWith(u8, req.url.path, "/report")) {
+            const ReportInput = struct { expected: []const u8, category: @FieldType(community.Report, "category"), reason: []const u8 };
+            const data = std.json.parseFromSliceLeaky(ReportInput, a, raw, .{}) catch return error.BadRequest;
+            const report = community.Report{ .solution = try parseId(req.param("solution")), .expected = try expected(data.expected), .category = data.category, .reason = data.reason };
+            try report.check();
+            _ = try api.perform(api.context, a, target, .{ .report = report });
+            res.status = 204;
+            return;
+        }
         const Input = struct { expected: []const u8, decision: community.Decision };
         const input = std.json.parseFromSliceLeaky(Input, a, raw, .{}) catch return error.BadRequest;
-        if (input.expected.len != 64) return error.BadRequest;
-        var digest: q.Hash = undefined;
-        _ = std.fmt.hexToBytes(&digest, input.expected) catch return error.BadRequest;
+        const digest = try expected(input.expected);
         try input.decision.check();
         _ = try api.perform(api.context, a, target, .{ .review = .{ .solution = try parseId(req.param("solution")), .expected = digest, .decision = input.decision } });
         res.status = 204;
@@ -67,4 +74,11 @@ pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Stor
         view.* = .{ .id = try a.dupe(u8, &std.fmt.bytesToHex(item.id, .lower)), .mine = std.mem.eql(u8, &scope.member, &item.author), .created_ms = item.created_ms, .body = item.body, .human = if (entry.review) |r| @tagName(r.decision.outcome) else "unreviewed", .digest = try a.dupe(u8, &std.fmt.bytesToHex(try item.digest(a), .lower)), .can_review = entry.can_review, .decision = if (entry.review) |r| r.decision else null, .reviewed_ms = if (entry.review) |r| r.reviewed_ms else null };
     }
     try res.json(.{ .items = views, .next = if (!recommended and views.len == community.page_size) views[views.len - 1].id else null, .requires_original = publication.requiresOriginal(), .problem_hash = &std.fmt.bytesToHex(target.problem.content, .lower) }, .{});
+}
+
+fn expected(raw: []const u8) !q.Hash {
+    if (raw.len != 64) return error.BadRequest;
+    var digest: q.Hash = undefined;
+    _ = std.fmt.hexToBytes(&digest, raw) catch return error.BadRequest;
+    return digest;
 }

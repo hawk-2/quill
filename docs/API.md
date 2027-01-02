@@ -200,3 +200,9 @@ The service writes solution_recommendations pointers in the same Firestore commi
 GET `/v1/reputation` on the GCP API for the authenticated member's global contribution counts. Add `?subject={subject}` for one subject. There is no user selector. The response includes accepted_corrections, verified_solutions and points. Points are null until the operator sets QUILL_REPUTATION_WEIGHTS to a JSON object with accepted_correction and verified_solution integer weights in 0–65535. Changing weights recalculates points from counts. Scores do not grant privileges.
 
 An accepted correction or verified community solution creates a reputation_events record and increments the global and subject reputation_counts documents in the decision transaction. The immutable event key uses the action and decision source key. Retries of a recorded decision do not award again. Only the backend should have access to member identifiers and source records. The counts are derived projections. Earlier decisions require reconciliation before relying on totals.
+
+## Solution reports
+
+POST to the shared solution path followed by `/report` in the same class or Hunter scope. Include the listed digest as expected, a category (incorrect, abuse, privacy or other) and a nonblank reason up to 2048 UTF-8 bytes. Do not include personal information.
+
+Each member can file one immutable report per shared solution. Submitters cannot report their own work. An identical retry returns 204. Changed content at the same report key returns 409 and a stale solution digest returns 412. The reports collection contains sensitive audit data and must be accessible only to the backend. Reporting by itself neither removes the solution nor earns reputation.

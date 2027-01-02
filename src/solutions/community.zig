@@ -102,7 +102,7 @@ pub const Revision = struct {
     }
 };
 pub const page_size = 4;
-pub const Action = union(enum) { put: Revision, list: ?q.Id, recommended, review: Judgment };
+pub const Action = union(enum) { put: Revision, list: ?q.Id, recommended, report: Report, review: Judgment };
 pub const Api = struct { context: *anyopaque, perform: *const fn (*anyopaque, std.mem.Allocator, Target, Action) anyerror![]const Entry };
 
 pub const Decision = struct {
@@ -133,3 +133,16 @@ pub const Review = struct {
 };
 pub const Entry = struct { item: Revision, review: ?Review = null, can_review: bool = false };
 pub const Judgment = struct { solution: q.Id, expected: q.Hash, decision: Decision };
+
+pub const Report = struct {
+    solution: q.Id,
+    expected: q.Hash,
+    category: enum { incorrect, abuse, privacy, other },
+    reason: []const u8,
+
+    pub fn check(self: Report) !void {
+        if (!q.validId(self.solution) or std.mem.allEqual(u8, &self.expected, 0)) return error.BadRequest;
+        var left: usize = 2048;
+        try checkText(self.reason, 2048, &left);
+    }
+};
