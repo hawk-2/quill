@@ -150,3 +150,13 @@ In the GCP browser, find a mapped passage in an unreviewed PDF and choose **Sugg
 For reviewed editions in the GCP browser, the notebook opens on **Only me**. Select **Hunter** or enter an assigned class ID and choose **View class notes** before selecting a passage to share. Check the audience on the submission button. Cancel a draft before changing audiences. The local operator notebook is private.
 
 Open **Solutions** below a whole problem. Choose **Private solutions** and **Write solution** to save steps, justifications, assumptions, an answer and an optional hint. Open the list again to read your submission. The cloud build also offers Hunter and class lists. Submitted work starts unreviewed and does not trigger inference.
+
+### Optional local polynomial checks
+
+After the Linux SymEngine build above, run `zig build verifier` and `bun test tests/verification`. The executable links static GMP and remains local pending licensing review. No GCP credentials or model calls are involved.
+
+```sh
+echo '{"domain":"real","check":"candidate_root","candidate":[-2,1],"nodes":[{"variable":"x"},{"mul":[0,0]},{"integer":4}],"left":1,"right":2}' | timeout 4s zig-out/bin/quill-verify
+```
+
+Each invocation reads one JSON object up to 16 KiB. Nodes are signed 32-bit integers, rational pairs with positive denominators, the variable x, or add/sub/mul pairs of earlier zero-based indices. Use the keys `integer`, `rational`, `variable`, `add`, `sub` or `mul`. The example checks whether −2 satisfies x² = 4. It makes no claim about other roots. Omit candidate for `equivalent` (compare polynomials) and `antiderivative` (compare left with the derivative of right). Treat a timeout, signal, invalid output or unsuccessful exit as inconclusive. The input digest covers every stdin byte including trailing whitespace. The CLI checks only the supplied expression and does not change review status.

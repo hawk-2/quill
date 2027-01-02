@@ -122,11 +122,15 @@ pub fn build(b: *std.Build) void {
     b.step("xapian-test", "Local Xapian ABI test only").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = lexical })).step);
 
     const symbolic = b.createModule(.{ .root_source_file = b.path("tests/integration/symengine.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
-    symbolic.addIncludePath(b.path(".tools/symengine-0.14.0"));
-    symbolic.addIncludePath(b.path(".tools/symengine-build"));
-    symbolic.addIncludePath(b.path(".tools/math/include"));
-    symbolic.addObjectFile(b.path(".tools/symengine-build/symengine/libsymengine.a"));
-    symbolic.addObjectFile(b.path(".tools/math/lib/libgmp.a"));
+    const verifier = b.createModule(.{ .root_source_file = b.path("src/verification/check.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    for ([_]*std.Build.Module{ symbolic, verifier }) |module| {
+        module.addIncludePath(b.path(".tools/symengine-0.14.0"));
+        module.addIncludePath(b.path(".tools/symengine-build"));
+        module.addIncludePath(b.path(".tools/math/include"));
+        module.addObjectFile(b.path(".tools/symengine-build/symengine/libsymengine.a"));
+        module.addObjectFile(b.path(".tools/math/lib/libgmp.a"));
+    }
+    b.step("verifier", "Build local isolated polynomial verifier").dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = "quill-verify", .root_module = verifier }), .{}).step);
     b.step("symengine-test", "Local SymEngine C API test").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = symbolic })).step);
     const parser = b.createModule(.{ .root_source_file = b.path("src/ingest/pdf.zig"), .target = target, .optimize = optimize, .link_libc = true });
     parser.addIncludePath(b.path(".tools/pdfium/public"));

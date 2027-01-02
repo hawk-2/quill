@@ -42,7 +42,8 @@ jobs:
           bash native/xapian.sh
           zig build xapian-test --summary all
           bash native/symengine.sh
-          zig build symengine-test --summary all
+          zig build symengine-test verifier --summary all
+          bun test tests/verification
           CHECKS
       - name: Check browser authentication and the local library
         run: |
