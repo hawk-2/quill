@@ -230,6 +230,16 @@ try {
           return route.fulfill({ status: 204 });
         }
       }
+      if (url.pathname === "/v1/reputation") {
+        assert.equal(req.headers().authorization, "Bearer fixture-token");
+        return route.fulfill({
+          json: {
+            accepted_corrections: 1,
+            verified_solutions: 2,
+            points: url.searchParams.get("subject") === id ? 8 : null,
+          },
+        });
+      }
       if (url.pathname === "/v1/documents") {
         requests++;
         assert.equal(req.headers().authorization, "Bearer fixture-token");
@@ -329,6 +339,13 @@ try {
   approved = true;
   await signIn();
   await page.getByRole("button", { name: /Test book/ }).waitFor();
+  await page.getByText("My reputation").click();
+  await page.getByText("Show contributions").click();
+  await page.getByText("Verified solutions · 2").waitFor();
+  assert.equal(await page.getByText("0 points").count(), 0);
+  await page.getByLabel("Subject ID (optional)").fill(id);
+  await page.getByText("Show contributions").click();
+  await page.getByText("8 points").waitFor();
   assert.equal(
     await page.evaluate(() => localStorage.length + sessionStorage.length),
     0,

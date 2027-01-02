@@ -105,7 +105,7 @@ fn review(tx: *fs.Transaction, target: community.Target, input: community.Judgme
     const fields = Evidence{ .record = fs.text(try std.json.Stringify.valueAlloc(a, result, .{})) };
     const decision = .{ .update = .{ .name = try tx.db.name(a, evidence, key), .fields = fields }, .currentDocument = .{ .exists = false } };
     const remove = .{ .delete = try rankName(tx.*, item, false), .currentDocument = .{ .exists = true } };
-    if (input.decision.outcome == .verified) try tx.commit(.{ decision, remove, try promote(tx.*, item, true) }) else try tx.commit(.{ decision, remove });
+    if (input.decision.outcome == .verified) try @import("reputation.zig").award(tx, .{ decision, remove, try promote(tx.*, item, true) }, .verified_solution, key, item.author, result.reviewer, subject, result.reviewed_ms) else try tx.commit(.{ decision, remove });
 }
 
 // The document name orders the entire partition before Firestore applies

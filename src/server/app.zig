@@ -25,6 +25,7 @@ pub const App = struct {
     max_range: usize,
     jobs: ?jobs_api.Api = null,
     accounts: ?@import("../auth/accounts.zig").Api = null,
+    reputation: ?@import("../storage/reputation.zig").Ledger = null,
     solutions: ?@import("../solutions/community.zig").Api = null,
     annotations: ?@import("../collaboration/annotations.zig").Api = null,
     corrections: ?@import("../storage/corrections.zig").Corrections = null,
@@ -37,6 +38,17 @@ pub const App = struct {
     }
     fn reviewerRequest(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
         self.membership(req, res, .reviewer) catch |err| try failure(res, err);
+    }
+    fn reputationRequest(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        self.reputationSummary(req, res) catch |err| try failure(res, err);
+    }
+    fn reputationSummary(self: *App, req: *httpz.Request, res: *httpz.Response) !void {
+        res.header("Cache-Control", "private, no-store, no-transform");
+        const principal = try self.authority.authenticate(req.arena, req.header("authorization"), std.time.timestamp());
+        const ledger = self.reputation orelse return error.NotFound;
+        const params = try req.query();
+        const subject = if (params.get("subject")) |raw| try parseId(raw) else null;
+        try res.json(try ledger.summary(req.arena, q.hash(principal.uid), subject), .{});
     }
     fn membership(self: *App, req: *httpz.Request, res: *httpz.Response, comptime action: enum { approve, revoke, reviewer }) !void {
         res.header("Cache-Control", "private, no-store, no-transform");
@@ -119,6 +131,7 @@ pub const App = struct {
         router.get("/v1/jobs/:job", jobRequest, .{});
         router.put("/v1/jobs/:job", jobRequest, .{});
         router.delete("/v1/jobs/:job", jobRequest, .{});
+        router.get("/v1/reputation", reputationRequest, .{});
         router.get("/v1/documents", list, .{});
         router.get("/v1/documents/:document", describe, .{});
         router.get("/v1/documents/:document/revisions/:revision/corrections", correction, .{});

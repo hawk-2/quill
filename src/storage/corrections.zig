@@ -170,7 +170,7 @@ pub const Corrections = struct {
             return;
         }
         const fields = Decision{ .proposal = fs.text(&hex(id, .lower)), .reviewer = fs.text(&hex(actor, .lower)), .reviewed_ms = try fs.Integer.from(a, result.reviewed_ms) };
-        try tx.commit(.{.{ .update = .{ .name = try self.db.name(a, approvals, key), .fields = fields }, .currentDocument = .{ .exists = false } }});
+        try @import("reputation.zig").award(&tx, .{.{ .update = .{ .name = try self.db.name(a, approvals, key), .fields = fields }, .currentDocument = .{ .exists = false } }}, .accepted_correction, key, p.author, actor, p.subject, result.reviewed_ms);
     }
 
     /// The caller owns the request arena and discards it after packing.

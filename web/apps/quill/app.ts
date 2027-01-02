@@ -121,6 +121,7 @@ class Library extends LitElement {
     );
   }
   private signOut() {
+    this.reputation = undefined;
     window.clearTimeout(this.expiry);
     this.active?.abort();
     this.active = undefined;
@@ -684,6 +685,53 @@ class Library extends LitElement {
       </button>
     </aside>`;
   }
+  private reputation?: {
+    subject: string;
+    accepted_corrections: number;
+    verified_solutions: number;
+    points: number | null;
+  };
+  private reputationPanel() {
+    const record = this.reputation;
+    return html`<details class="reviews scopes">
+      <summary>My reputation</summary>
+      <form
+        @submit=${(event: SubmitEvent) => {
+          event.preventDefault();
+          const subject = String(
+            new FormData(event.currentTarget as HTMLFormElement).get("subject"),
+          );
+          void this.run(async () => {
+            this.reputation = undefined;
+            const counts = await this.api<
+              Omit<NonNullable<Library["reputation"]>, "subject">
+            >(
+              "/v1/reputation" +
+                (subject ? "?subject=" + encodeURIComponent(subject) : ""),
+            );
+            this.reputation = { ...counts, subject };
+          });
+        }}
+      >
+        <label
+          >Subject ID (optional)<input
+            name="subject"
+            pattern="[0-9a-f]{32}"
+            placeholder="All subjects"
+            autocomplete="off"
+        /></label>
+        <button>Show contributions</button>
+      </form>
+      ${record
+        ? html`<p>${record.subject || "All subjects"}</p>
+            <p>Accepted corrections · ${record.accepted_corrections}</p>
+            <p>Verified solutions · ${record.verified_solutions}</p>
+            ${record.points === null
+              ? nothing
+              : html`<strong>${record.points} points</strong>`} `
+        : nothing}
+    </details>`;
+  }
   private workspace() {
     const book = this.book;
     return html`<main>
@@ -704,6 +752,7 @@ class Library extends LitElement {
             </button>`
           : nothing}
         <button @click=${() => this.catalog()}>Refresh library</button>
+        ${cloud ? this.reputationPanel() : nothing}
       </nav>
       ${!book
         ? html`<section class="intro">

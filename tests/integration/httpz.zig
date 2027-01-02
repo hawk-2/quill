@@ -950,6 +950,28 @@ test "annotation anchors resolve exact text across validated revision mappings o
     try t.expectError(error.AmbiguousAnchor, ambiguous.resolve(&after));
 }
 
+fn checkAward(writes: []const std.json.Value, kind: []const u8) !void {
+    const t = std.testing;
+    try t.expectEqual(3, writes.len);
+    const event = writes[0].object;
+    try t.expect(!event.get("currentDocument").?.object.get("exists").?.bool);
+    const update = event.get("update").?.object;
+    const fields = update.get("fields").?.object;
+    const receiver = fields.get("beneficiary").?.object.get("stringValue").?.string;
+    const subject = fields.get("subject").?.object.get("stringValue").?.string;
+    try t.expect(!std.mem.eql(u8, receiver, fields.get("actor").?.object.get("stringValue").?.string));
+    try t.expectEqualStrings(kind, fields.get("action").?.object.get("stringValue").?.string);
+    var buf: [256]u8 = undefined;
+    try t.expect(std.mem.endsWith(u8, update.get("name").?.string, try std.fmt.bufPrint(&buf, "/reputation_events/{s}_{s}", .{ kind, fields.get("source").?.object.get("stringValue").?.string })));
+    for (writes[1..], 0..) |write, i| {
+        const transform = write.object.get("transform").?.object;
+        const suffix = try std.fmt.bufPrint(&buf, "/reputation_counts/{s}{s}{s}", .{ receiver, if (i == 0) "" else "_", if (i == 0) "" else subject });
+        try t.expect(std.mem.endsWith(u8, transform.get("document").?.string, suffix));
+        const field = transform.get("fieldTransforms").?.array.items[0].object;
+        try t.expectEqualStrings(kind, field.get("fieldPath").?.string);
+        try t.expectEqualStrings("1", field.get("increment").?.object.get("integerValue").?.string);
+    }
+}
 test "annotation partitions prevent private leakage and enforce active class membership and author deletion" {
     const t = std.testing;
     const notes = backend.annotations;
@@ -979,13 +1001,14 @@ test "annotation partitions prevent private leakage and enforce active class mem
                 const grading = std.mem.indexOf(u8, first, "/verification_records/") != null;
                 const creating = std.mem.indexOf(u8, first, "/solution_revisions/") != null;
                 if (grading) {
-                    try t.expect(writes.len == 2 or writes.len == 3);
+                    try t.expect(writes.len == 2 or writes.len == 6);
                     try t.expectEqualStrings(self.rank.?.name, writes[1].object.get("delete").?.string);
                     try t.expect(writes[1].object.get("currentDocument").?.object.get("exists").?.bool);
                     self.rank = null;
                 } else try t.expectEqual(@as(usize, if (creating) 2 else 1), writes.len);
-                if (creating or writes.len == 3) {
-                    const added = writes[writes.len - 1].object;
+                if (grading and writes.len == 6) try checkAward(writes[3..], "verified_solution");
+                if (creating or writes.len == 6) {
+                    const added = writes[if (creating) @as(usize, 1) else 2].object;
                     try t.expect(!added.get("currentDocument").?.object.get("exists").?.bool);
                     const update = added.get("update").?.object;
                     const fields = update.get("fields").?.object;
@@ -1218,6 +1241,12 @@ test "approved corrections survive retries and require reconciliation after dive
             const self: *@This() = @ptrCast(@alignCast(ctx));
             const fs = backend.firestore;
             const name = r.path[4 .. std.mem.indexOfScalar(u8, r.path, '?') orelse r.path.len];
+            if (std.mem.indexOf(u8, name, "/reputation_counts/") != null) {
+                const key = std.fmt.bytesToHex(q.hash("personal-account"), .lower);
+                if (std.mem.endsWith(u8, name, &key)) return FirestoreFixture.reply(alloc, name, .{ .accepted_correction = try fs.Integer.from(alloc, 2), .verified_solution = try fs.Integer.from(alloc, 3) });
+                if (std.mem.endsWith(u8, name, &key ++ "_01900000000070008000000000000015")) return FirestoreFixture.reply(alloc, name, .{ .verified_solution = try fs.Integer.from(alloc, 1) });
+                return .{ .status = 404, .body = "" };
+            }
             if (std.mem.endsWith(u8, r.path, ":runQuery")) {
                 const payload = try std.json.parseFromSliceLeaky(std.json.Value, alloc, r.body.?, .{});
                 const request = payload.object.get("structuredQuery").?.object;
@@ -1252,7 +1281,8 @@ test "approved corrections survive retries and require reconciliation after dive
             if (std.mem.endsWith(u8, r.path, ":commit")) {
                 const body = try std.json.parseFromSliceLeaky(std.json.Value, alloc, r.body.?, .{});
                 const writes = body.object.get("writes").?.array.items;
-                try t.expectEqual(1, writes.len);
+                const is_approval = std.mem.indexOf(u8, writes[0].object.get("update").?.object.get("name").?.string, "/correction_approvals/") != null;
+                if (is_approval) try checkAward(writes[1..], "accepted_correction") else try t.expectEqual(1, writes.len);
                 try t.expect(!writes[0].object.get("currentDocument").?.object.get("exists").?.bool);
                 const update = writes[0].object.get("update").?.object;
                 const path = update.get("name").?.string;
@@ -1332,6 +1362,7 @@ test "approved corrections survive retries and require reconciliation after dive
         .objects = .{ .context = &fixture, .read = Fixture.read },
         .max_range = 16 << 20,
         .corrections = store,
+        .reputation = .{ .db = store.db, .weights = .{ .accepted_correction = 3, .verified_solution = 5 } },
     };
     var debug: std.heap.DebugAllocator(.{ .stack_trace_frames = 0, .thread_safe = true }) = .init;
     defer t.expect(debug.deinit() == .ok) catch @panic("correction server leak");
@@ -1348,6 +1379,11 @@ test "approved corrections survive retries and require reconciliation after dive
     try std.posix.getsockname(server._listener orelse return error.ListenFailed, &address.any, &len);
     const path = "/v1/documents/01900000000070008000000000000001/revisions/01900000000070008000000000000017/corrections/01900000000070008000000000000016";
     const auth = "Authorization: Bearer fixture\r\n";
+    try expectResponse(address, "/v1/reputation", "", 401, "Unauthorized");
+    try expectResponse(address, "/v1/reputation", auth, 200, "\"points\":21");
+    try expectResponse(address, "/v1/reputation?subject=01900000000070008000000000000015", auth, 200, "\"points\":5");
+    try expectResponse(address, "/v1/reputation?subject=01900000000070008000000000000016", auth, 200, "\"points\":0");
+    try expectResponse(address, "/v1/reputation?subject=invalid", auth, 400, "BadRequest");
     const hex = std.fmt.bytesToHex;
     var encoded: [256]u8 = undefined;
     const body = try std.json.Stringify.valueAlloc(a, .{ .subject = &hex(subject, .lower), .node = &hex(id, .lower), .reason = p.reason, .before = &hex(p.before, .lower), .record = std.base64.standard.Encoder.encode(&encoded, record) }, .{});

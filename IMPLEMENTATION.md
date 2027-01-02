@@ -485,3 +485,9 @@ Hosted checks on 23ce254 passed both jobs (53167352388). For this change local z
 Shared submissions and human decisions now update a separate ordered Firestore pointer collection atomically. The top four use verified-first ordering across the partition. Disputed and rejected items remain inspectable under all submissions. Recommendations revalidate evidence and pointer ordering and fail closed on stale tiers. The future automatic-check tier is reserved. Older shared data needs a trusted backfill before rollout.
 
 Local zig build test api local passed 30/30 steps and 82 tests. Transport tests exercised promotion, stale pointers, dispute and rejection removal and alternatives. Simulated Chromium, seven Bun integration tests (104 assertions), typecheck and lint passed. No live Firestore query was issued.
+
+### M7 and M8 — contribution events and personal reputation
+
+Accepted corrections and verified solutions now atomically create a source-keyed event with reviewer attribution and increment global and subject counts. The signed-in member can view personal counts across subjects or for one compact subject ID. Weights are configurable with no assumed points or automatic role assignment.
+
+Local zig build test api local passed 30/30 steps and 82 tests after renaming a shadowed test variable. Firestore fixtures checked event keys, beneficiaries and both transforms. Loopback tests checked authentication, subject selection, missing counts, malformed IDs and weighted totals. Simulated Chromium, typecheck and lint passed. Live projection rebuilds, reversals, votes, reports and moderation remain pending.

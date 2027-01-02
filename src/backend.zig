@@ -13,6 +13,7 @@ pub const budgets = @import("storage/budgets.zig");
 pub const models = @import("extraction/models.zig");
 pub const vertex = @import("extraction/vertex.zig");
 pub const solutions = @import("solutions/request.zig");
+pub const reputation = @import("storage/reputation.zig");
 pub const community = @import("solutions/community.zig");
 pub const Solutions = @import("storage/solutions.zig").Solutions;
 pub const extraction = @import("extraction/regions.zig");
