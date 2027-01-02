@@ -28,6 +28,7 @@ pub const Solutions = struct {
         var tx = try self.db.begin(a);
         defer tx.abort();
         try scoped.authorize(tx, target.scope);
+        if (action == .recommended) return recommended(tx, target, partition);
         if (action == .review) {
             try review(&tx, target, action.review);
             return &.{};
@@ -56,7 +57,8 @@ pub const Solutions = struct {
             return &.{};
         }
         const fields = scoped.Fields{ .partition = fs.text(&std.fmt.bytesToHex(partition, .lower)), .record = fs.text(try std.json.Stringify.valueAlloc(a, item, .{})) };
-        try tx.commit(.{.{ .update = .{ .name = try self.db.name(a, collection, key), .fields = fields }, .currentDocument = .{ .exists = false } }});
+        const insert = .{ .update = .{ .name = try self.db.name(a, collection, key), .fields = fields }, .currentDocument = .{ .exists = false } };
+        if (target.scope.visibility == .private) try tx.commit(.{insert}) else try tx.commit(.{ insert, try promote(tx, item, false) });
         return &.{};
     }
 };
@@ -101,5 +103,47 @@ fn review(tx: *fs.Transaction, target: community.Target, input: community.Judgme
         return;
     }
     const fields = Evidence{ .record = fs.text(try std.json.Stringify.valueAlloc(a, result, .{})) };
-    try tx.commit(.{.{ .update = .{ .name = try tx.db.name(a, evidence, key), .fields = fields }, .currentDocument = .{ .exists = false } }});
+    const decision = .{ .update = .{ .name = try tx.db.name(a, evidence, key), .fields = fields }, .currentDocument = .{ .exists = false } };
+    const remove = .{ .delete = try rankName(tx.*, item, false), .currentDocument = .{ .exists = true } };
+    if (input.decision.outcome == .verified) try tx.commit(.{ decision, remove, try promote(tx.*, item, true) }) else try tx.commit(.{ decision, remove });
+}
+
+// The document name orders the entire partition before Firestore applies
+// its limit. A future automatic check tier fits between verified and unreviewed.
+const ranks = "solution_recommendations";
+fn rankName(tx: fs.Transaction, item: community.Revision, verified: bool) ![]const u8 {
+    const key = try std.fmt.allocPrint(tx.arena, "{s}_{d}_{s}", .{ std.fmt.bytesToHex(item.partition, .lower), @as(u8, if (verified) 0 else 2), std.fmt.bytesToHex(item.id, .lower) });
+    return tx.db.name(tx.arena, ranks, key);
+}
+const Insert = struct { update: struct { name: []const u8, fields: scoped.Fields }, currentDocument: struct { exists: bool } };
+fn promote(tx: fs.Transaction, item: community.Revision, verified: bool) !Insert {
+    const a = tx.arena;
+    return .{ .update = .{ .name = try rankName(tx, item, verified), .fields = .{
+        .record = fs.text(try a.dupe(u8, &std.fmt.bytesToHex(item.id, .lower))),
+        .partition = fs.text(try a.dupe(u8, &std.fmt.bytesToHex(item.partition, .lower))),
+    } }, .currentDocument = .{ .exists = false } };
+}
+
+fn recommended(tx: fs.Transaction, target: community.Target, partition: q.Hash) ![]const community.Entry {
+    if (target.scope.visibility == .private) return error.BadRequest;
+    const a = tx.arena;
+    const docs = try scoped.page(tx, ranks, partition, null, community.page_size);
+    const result = try a.alloc(community.Entry, docs.len);
+    var previous: []const u8 = "";
+    for (docs, result) |row, *entry| {
+        const raw = row.fields.record.stringValue;
+        if (raw.len != 32 or !equal(u8, row.fields.partition.stringValue, &std.fmt.bytesToHex(partition, .lower)) or std.mem.order(u8, previous, row.name) != .lt) return error.InvalidResponse;
+        previous = row.name;
+        var id: q.Id = undefined;
+        _ = std.fmt.hexToBytes(&id, raw) catch return error.InvalidResponse;
+        if (!q.validId(id)) return error.InvalidResponse;
+        const key = try scoped.key(a, partition, id);
+        const doc = try tx.get(scoped.Fields, collection, key) orelse return error.InvalidResponse;
+        const item = try decode(tx, target, doc);
+        const assessment = try readReview(tx, item);
+        if (assessment) |saved| if (saved.decision.outcome != .verified) return error.InvalidResponse;
+        if (!equal(u8, row.name, try rankName(tx, item, assessment != null))) return error.InvalidResponse;
+        entry.* = .{ .item = item, .review = assessment };
+    }
+    return result;
 }

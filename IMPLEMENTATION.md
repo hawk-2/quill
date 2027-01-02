@@ -479,3 +479,9 @@ Chromium created and reopened a two-step private solution with a hint against th
 The first independent review of a shared solution binds an appointed reviewer, subject, timestamp, assessments of reasoning and answer and a digest of the entire immutable revision. Version 1 uses server-serialized JSON for the digest. The API rechecks permissions and the browser requires an explicit outcome. Private solutions remain outside this workflow. Further dispute resolution and recommendation ordering are pending.
 
 Hosted checks on 23ce254 passed both jobs (53167352388). For this change local zig build test api local passed 30/30 steps and 82 tests. Firestore fixtures exercised stale digests, self review, revocation, idempotency and conflicts. Seven integration tests passed with 104 assertions including private review denial. After fixing the decision selector to use its accessible role, Chromium passed simulated cloud and local reader tests. Typecheck and lint passed. No live GCP activity.
+
+### M7 and M8 — shared solution recommendations
+
+Shared submissions and human decisions now update a separate ordered Firestore pointer collection atomically. The top four use verified-first ordering across the partition. Disputed and rejected items remain inspectable under all submissions. Recommendations revalidate evidence and pointer ordering and fail closed on stale tiers. The future automatic-check tier is reserved. Older shared data needs a trusted backfill before rollout.
+
+Local zig build test api local passed 30/30 steps and 82 tests. Transport tests exercised promotion, stale pointers, dispute and rejection removal and alternatives. Simulated Chromium, seven Bun integration tests (104 assertions), typecheck and lint passed. No live Firestore query was issued.

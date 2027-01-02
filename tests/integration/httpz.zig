@@ -957,6 +957,7 @@ test "annotation partitions prevent private leakage and enforce active class mem
     const Mock = struct {
         base: FirestoreFixture,
         saved: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
+        rank: ?fs.Document(struct { record: fs.Text, partition: fs.Text }) = null,
         wrong_partition: bool = false,
         review: ?[]const u8 = null,
         revoked: bool = false,
@@ -974,7 +975,22 @@ test "annotation partitions prevent private leakage and enforce active class mem
             if (std.mem.endsWith(u8, r.path, ":commit")) {
                 const value = try std.json.parseFromSliceLeaky(std.json.Value, a, r.body.?, .{});
                 const writes = value.object.get("writes").?.array.items;
-                try t.expectEqual(1, writes.len);
+                const first = if (writes[0].object.get("update")) |update| update.object.get("name").?.string else "";
+                const grading = std.mem.indexOf(u8, first, "/verification_records/") != null;
+                const creating = std.mem.indexOf(u8, first, "/solution_revisions/") != null;
+                if (grading) {
+                    try t.expect(writes.len == 2 or writes.len == 3);
+                    try t.expectEqualStrings(self.rank.?.name, writes[1].object.get("delete").?.string);
+                    try t.expect(writes[1].object.get("currentDocument").?.object.get("exists").?.bool);
+                    self.rank = null;
+                } else try t.expectEqual(@as(usize, if (creating) 2 else 1), writes.len);
+                if (creating or writes.len == 3) {
+                    const added = writes[writes.len - 1].object;
+                    try t.expect(!added.get("currentDocument").?.object.get("exists").?.bool);
+                    const update = added.get("update").?.object;
+                    const fields = update.get("fields").?.object;
+                    self.rank = .{ .name = update.get("name").?.string, .fields = .{ .partition = fs.text(fields.get("partition").?.object.get("stringValue").?.string), .record = fs.text(fields.get("record").?.object.get("stringValue").?.string) }, .updateTime = "v1" };
+                }
                 const write = writes[0].object;
                 const precondition = write.get("currentDocument").?.object;
                 if (write.get("update")) |doc| {
@@ -999,6 +1015,11 @@ test "annotation partitions prevent private leakage and enforce active class mem
                 try t.expectEqualStrings("a+/=", value.object.get("transaction").?.string);
                 const query = value.object.get("structuredQuery").?.object;
                 const p = query.get("where").?.object.get("fieldFilter").?.object.get("value").?.object.get("stringValue").?.string;
+                if (std.mem.eql(u8, query.get("from").?.array.items[0].object.get("collectionId").?.string, "solution_recommendations")) {
+                    try t.expectEqualStrings("__name__", query.get("orderBy").?.array.items[0].object.get("field").?.object.get("fieldPath").?.string);
+                    if (self.rank) |doc| if (std.mem.eql(u8, p, doc.fields.partition.stringValue)) return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, .{.{ .document = doc }}, .{}) };
+                    return .{ .status = 200, .body = "[]" };
+                }
                 if (self.saved) |doc| if (self.wrong_partition or std.mem.eql(u8, p, doc.fields.partition.stringValue)) return .{ .status = 200, .body = try std.json.Stringify.valueAlloc(a, .{.{ .document = doc }}, .{}) };
                 return .{ .status = 200, .body = "[]" };
             }
@@ -1075,6 +1096,8 @@ test "annotation partitions prevent private leakage and enforce active class mem
     try t.expectEqual(42, page[0].item.created_ms);
     try t.expectEqualStrings("Two", page[0].item.body.answer);
     try t.expect(page[0].can_review);
+    const initial = mock.rank.?;
+    try t.expect((try service.perform(service.context, a, target, .recommended))[0].review == null);
     var judgment = community.Judgment{ .solution = doc, .expected = try submission.digest(a), .decision = .{ .outcome = .verified, .reasoning = "The steps cover both parts.", .answer = "The count is two." } };
     target.scope.member = author.member;
     try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .review = judgment }));
@@ -1089,10 +1112,30 @@ test "annotation partitions prevent private leakage and enforce active class mem
     try t.expect(!reviewed.can_review);
     try t.expectEqual(.verified, reviewed.review.?.decision.outcome);
     try t.expectEqual(peer.member, reviewed.review.?.reviewer);
+    const promoted = mock.rank.?;
+    try t.expect(std.mem.order(u8, promoted.name, initial.name) == .lt);
+    try t.expectEqual(.verified, (try service.perform(service.context, a, target, .recommended))[0].review.?.decision.outcome);
+    mock.rank = initial;
+    try t.expectError(error.InvalidResponse, service.perform(service.context, a, target, .recommended));
+    mock.rank = promoted;
     judgment.decision.outcome = .disputed;
     try t.expectError(error.Conflict, service.perform(service.context, a, target, .{ .review = judgment }));
     mock.revoked = true;
     try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .review = judgment }));
+    mock.revoked = false;
+    // Replay the pre-review snapshot for both non-recommended outcomes.
+    inline for (.{ .rejected, .disputed }) |outcome| {
+        mock.review = null;
+        mock.rank = initial;
+        judgment.decision.outcome = outcome;
+        _ = try service.perform(service.context, a, target, .{ .review = judgment });
+        try t.expect(mock.rank == null);
+        try t.expectEqual(0, (try service.perform(service.context, a, target, .recommended)).len);
+        const alternative = (try service.perform(service.context, a, target, .{ .list = null }))[0];
+        try t.expectEqual(outcome, alternative.review.?.decision.outcome);
+        mock.rank = initial;
+        try t.expectError(error.InvalidResponse, service.perform(service.context, a, target, .recommended));
+    }
     mock.base.in_class = false;
     try t.expectError(error.Forbidden, service.perform(service.context, a, target, .{ .list = null }));
     target.scope.visibility = .hunter;

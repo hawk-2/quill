@@ -102,7 +102,7 @@ pub const Revision = struct {
     }
 };
 pub const page_size = 4;
-pub const Action = union(enum) { put: Revision, list: ?q.Id, review: Judgment };
+pub const Action = union(enum) { put: Revision, list: ?q.Id, recommended, review: Judgment };
 pub const Api = struct { context: *anyopaque, perform: *const fn (*anyopaque, std.mem.Allocator, Target, Action) anyerror![]const Entry };
 
 pub const Decision = struct {

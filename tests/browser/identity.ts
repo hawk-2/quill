@@ -78,7 +78,7 @@ try {
               items: [
                 {
                   id,
-                  can_review: !reviews,
+                  can_review: !reviews && !url.searchParams.has("view"),
                   mine: false,
                   digest: before,
                   authorship: "community",
@@ -396,6 +396,10 @@ try {
   const panel = page.locator("quill-solutions").first();
   await panel.getByText("Solutions", { exact: true }).click();
   await panel.getByText("Hunter solutions").click();
+  await panel.getByText("Recommended · verified first").waitFor();
+  assert.equal(await panel.getByText("Review this solution").count(), 0);
+  await panel.getByText("Show all submissions").click();
+  await panel.getByText("Show recommendations").waitFor();
   await panel.getByText("Show reasoning and answer").click();
   await panel.getByText("Review this solution").click();
   await panel.getByLabel("Assessment of reasoning").fill(decision.reasoning);

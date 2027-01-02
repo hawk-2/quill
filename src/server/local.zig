@@ -76,6 +76,7 @@ const Local = struct {
         }
         const id = switch (action) {
             .review => return error.Forbidden,
+            .recommended => return error.BadRequest,
             .list => |after| after orelse .{0} ** 16,
             .put => |item| item.id,
         };

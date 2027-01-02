@@ -51,16 +51,20 @@ pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Stor
         return;
     }
     const cursor = if (params.get("cursor")) |raw| try parseId(raw) else null;
-    const items = try api.perform(api.context, a, target, .{ .list = cursor });
+    const recommended = if (params.get("view")) |mode| blk: {
+        if (!std.mem.eql(u8, mode, "recommended") or cursor != null or scope.visibility == .private) return error.BadRequest;
+        break :blk true;
+    } else false;
+    const items = try api.perform(api.context, a, target, if (recommended) .recommended else .{ .list = cursor });
     if (items.len > community.page_size) return error.InvalidResponse;
     const views = try a.alloc(View, items.len);
     var last = cursor;
     for (items, views) |entry, *view| {
         const item = entry.item;
         try item.check(target);
-        if (last) |id| if (std.mem.order(u8, &id, &item.id) != .lt) return error.InvalidResponse;
+        if (!recommended) if (last) |id| if (std.mem.order(u8, &id, &item.id) != .lt) return error.InvalidResponse;
         last = item.id;
         view.* = .{ .id = try a.dupe(u8, &std.fmt.bytesToHex(item.id, .lower)), .mine = std.mem.eql(u8, &scope.member, &item.author), .created_ms = item.created_ms, .body = item.body, .human = if (entry.review) |r| @tagName(r.decision.outcome) else "unreviewed", .digest = try a.dupe(u8, &std.fmt.bytesToHex(try item.digest(a), .lower)), .can_review = entry.can_review, .decision = if (entry.review) |r| r.decision else null, .reviewed_ms = if (entry.review) |r| r.reviewed_ms else null };
     }
-    try res.json(.{ .items = views, .next = if (views.len == community.page_size) views[views.len - 1].id else null, .requires_original = publication.requiresOriginal(), .problem_hash = &std.fmt.bytesToHex(target.problem.content, .lower) }, .{});
+    try res.json(.{ .items = views, .next = if (!recommended and views.len == community.page_size) views[views.len - 1].id else null, .requires_original = publication.requiresOriginal(), .problem_hash = &std.fmt.bytesToHex(target.problem.content, .lower) }, .{});
 }

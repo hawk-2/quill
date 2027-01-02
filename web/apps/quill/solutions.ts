@@ -36,6 +36,7 @@ export class ProblemSolutions extends LitElement {
   declare run: (task: () => Promise<void>) => Promise<void>;
   declare newId: () => string;
   private page?: Page;
+  private recommended = false;
   private audience: Audience = "private";
   private classId = "";
   private draft = "";
@@ -48,14 +49,22 @@ export class ProblemSolutions extends LitElement {
     if (cursor) params.set("cursor", cursor);
     return this.path + suffix + "?" + params;
   }
-  private async load(audience: Audience, classId = "", cursor = "") {
+  private async load(
+    audience: Audience,
+    classId = "",
+    cursor = "",
+    recommended = false,
+  ) {
     if (this.draft || !this.isConnected) return;
     this.audience = audience;
     this.classId = classId;
     this.message = "";
     this.page = undefined;
     this.requestUpdate();
-    this.page = await this.request<Page>(this.url("", cursor));
+    this.recommended = recommended;
+    this.page = await this.request<Page>(
+      this.url("", cursor) + (recommended ? "&view=recommended" : ""),
+    );
     this.requestUpdate();
   }
   private submit(event: SubmitEvent) {
@@ -247,7 +256,8 @@ export class ProblemSolutions extends LitElement {
             </button>
             ${cloud
               ? html`<button
-                    @click=${() => this.run(() => this.load("hunter"))}
+                    @click=${() =>
+                      this.run(() => this.load("hunter", "", "", true))}
                   >
                     Hunter solutions
                   </button>
@@ -257,7 +267,9 @@ export class ProblemSolutions extends LitElement {
                       const id = new FormData(
                         event.currentTarget as HTMLFormElement,
                       ).get("class");
-                      void this.run(() => this.load("class", String(id)));
+                      void this.run(() =>
+                        this.load("class", String(id), "", true),
+                      );
                     }}
                   >
                     <input
@@ -281,6 +293,28 @@ export class ProblemSolutions extends LitElement {
                   ? "Hunter"
                   : "Class " + this.classId}
             </h3>
+            ${!this.draft && this.audience !== "private"
+              ? html`<p>
+                    ${this.recommended
+                      ? "Recommended · verified first"
+                      : "All submissions · includes disputed and rejected answers"}
+                  </p>
+                  <button
+                    @click=${() =>
+                      this.run(() =>
+                        this.load(
+                          this.audience,
+                          this.classId,
+                          "",
+                          !this.recommended,
+                        ),
+                      )}
+                  >
+                    ${this.recommended
+                      ? "Show all submissions"
+                      : "Show recommendations"}
+                  </button>`
+              : nothing}
             ${this.draft
               ? this.composer()
               : html`
