@@ -6,8 +6,8 @@ const fs = @import("firestore.zig");
 const Allocator = std.mem.Allocator;
 const hex = std.fmt.bytesToHex;
 
-pub const Kind = enum { accepted_correction, verified_solution };
-pub const Weights = struct { accepted_correction: u16, verified_solution: u16 };
+pub const Kind = enum { accepted_correction, verified_solution, confirmed_report };
+pub const Weights = struct { accepted_correction: u16, verified_solution: u16, confirmed_report: u16 = 0 };
 const Fields = struct {
     beneficiary: fs.Text,
     actor: fs.Text,
@@ -38,8 +38,9 @@ pub fn award(tx: *fs.Transaction, writes: anytype, kind: Kind, source: []const u
 const Counts = struct {
     accepted_correction: fs.Integer = .{ .integerValue = "0" },
     verified_solution: fs.Integer = .{ .integerValue = "0" },
+    confirmed_report: fs.Integer = .{ .integerValue = "0" },
 };
-pub const Summary = struct { accepted_corrections: u32, verified_solutions: u32, points: ?u64 };
+pub const Summary = struct { accepted_corrections: u32, verified_solutions: u32, confirmed_reports: u32, points: ?u64 };
 pub const Ledger = struct {
     db: fs.Firestore,
     weights: ?Weights = null,
@@ -50,6 +51,27 @@ pub const Ledger = struct {
         const count = if (row) |doc| doc.fields else Counts{};
         const edits = try count.accepted_correction.as(u32);
         const solutions = try count.verified_solution.as(u32);
-        return .{ .accepted_corrections = edits, .verified_solutions = solutions, .points = if (self.weights) |w| @as(u64, edits) * w.accepted_correction + @as(u64, solutions) * w.verified_solution else null };
+        const reports = try count.confirmed_report.as(u32);
+        return .{ .accepted_corrections = edits, .verified_solutions = solutions, .confirmed_reports = reports, .points = if (self.weights) |w| @as(u64, edits) * w.accepted_correction + @as(u64, solutions) * w.verified_solution + @as(u64, reports) * w.confirmed_report else null };
     }
 };
+
+/// Require the original immutable award before decrementing either count.
+pub fn reverseSolution(tx: fs.Transaction, source: []const u8, member: q.Hash, actor: q.Hash, subject: q.Id, now: i64) !struct { Create, Increment, Increment } {
+    const a = tx.arena;
+    const key = try std.fmt.allocPrint(a, "verified_solution_{s}", .{source});
+    const original = try tx.get(Fields, "reputation_events", key) orelse return error.ReconciliationRequired;
+    const fields = original.fields;
+    if (!std.mem.eql(u8, fields.action.stringValue, "verified_solution") or !std.mem.eql(u8, fields.source.stringValue, source) or !std.mem.eql(u8, fields.beneficiary.stringValue, &hex(member, .lower)) or !std.mem.eql(u8, fields.subject.stringValue, &hex(subject, .lower)) or try fields.created_ms.as(i64) > now) return error.ReconciliationRequired;
+    var reversal = fields;
+    reversal.action = fs.text("reversed_verified_solution");
+    reversal.actor = fs.text(try a.dupe(u8, &hex(actor, .lower)));
+    reversal.created_ms = try fs.Integer.from(a, now);
+    const undo = try std.fmt.allocPrint(a, "reversed_{s}", .{key});
+    const event = Create{ .update = .{ .name = try tx.db.name(a, "reputation_events", undo), .fields = reversal } };
+    var global = try increment(tx, member, null, .verified_solution);
+    var scoped = try increment(tx, member, subject, .verified_solution);
+    global.transform.fieldTransforms[0].increment.integerValue = "-1";
+    scoped.transform.fieldTransforms[0].increment.integerValue = "-1";
+    return .{ event, global, scoped };
+}

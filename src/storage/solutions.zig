@@ -28,6 +28,11 @@ pub const Solutions = struct {
         var tx = try self.db.begin(a);
         defer tx.abort();
         const moderator = try scoped.authorize(tx, target.scope);
+        if (action == .moderate) {
+            if (!moderator) return error.Forbidden;
+            try moderate(&tx, target, action.moderate);
+            return &.{};
+        }
         if (action == .report) {
             try report(&tx, target, action.report);
             return &.{};
@@ -44,9 +49,14 @@ pub const Solutions = struct {
             var last = action.list;
             for (items, docs) |*entry, doc| {
                 const item = try decode(tx, target, doc);
+                if (last) |id| if (std.mem.order(u8, &id, &item.id) != .lt) return error.InvalidResponse;
+                if (target.scope.visibility != .private and try hidden(tx, try scoped.key(a, partition, item.id))) {
+                    entry.* = .{ .item = item, .withdrawn = true };
+                    last = item.id;
+                    continue;
+                }
                 const saved = if (target.scope.visibility == .private) null else try readReview(tx, item);
                 entry.* = .{ .item = item, .can_moderate = moderator and target.scope.visibility != .private, .review = saved, .can_review = eligible and saved == null and !equal(u8, &item.author, &target.scope.member) };
-                if (last) |id| if (std.mem.order(u8, &id, &item.id) != .lt) return error.InvalidResponse;
                 last = item.id;
             }
             return items;
@@ -97,6 +107,7 @@ fn review(tx: *fs.Transaction, target: community.Target, input: community.Judgme
     const a = tx.arena;
     const subject = try appointed(tx.*, target) orelse return error.Forbidden;
     const key = try scoped.key(a, try target.partition(), input.solution);
+    if (try hidden(tx.*, key)) return error.NotFound;
     const doc = try tx.get(scoped.Fields, collection, key) orelse return error.NotFound;
     const item = try decode(tx.*, target, doc);
     if (equal(u8, &target.scope.member, &item.author)) return error.Forbidden;
@@ -144,6 +155,7 @@ fn recommended(tx: fs.Transaction, target: community.Target, partition: q.Hash) 
         const key = try scoped.key(a, partition, id);
         const doc = try tx.get(scoped.Fields, collection, key) orelse return error.InvalidResponse;
         const item = try decode(tx, target, doc);
+        if (try hidden(tx, key)) return error.InvalidResponse;
         const assessment = try readReview(tx, item);
         if (assessment) |saved| if (saved.decision.outcome != .verified) return error.InvalidResponse;
         if (!equal(u8, row.name, try rankName(tx, item, assessment != null))) return error.InvalidResponse;
@@ -168,6 +180,7 @@ fn report(tx: *fs.Transaction, target: community.Target, issue: community.Report
     const a = tx.arena;
     const partition = try target.partition();
     const key = try scoped.key(a, partition, issue.solution);
+    if (try hidden(tx.*, key)) return error.NotFound;
     const doc = try tx.get(scoped.Fields, collection, key) orelse return error.NotFound;
     const item = try decode(tx.*, target, doc);
     const actor = target.scope.member;
@@ -205,13 +218,72 @@ fn queue(ctx: *anyopaque, a: Allocator, target: community.Target, after: ?q.Hash
         if (!equal(u8, row.name, name) or !equal(u8, &partition, &record.partition) or !equal(u8, row.fields.partition.stringValue, &std.fmt.bytesToHex(partition, .lower)) or std.mem.allEqual(u8, &record.reporter, 0)) return error.InvalidResponse;
         if (last) |prev| if (std.mem.order(u8, &prev, &key) != .lt) return error.InvalidResponse;
         last = key;
+        if (try tx.get(Evidence, moderation, &std.fmt.bytesToHex(key, .lower)) != null or try hidden(tx, try scoped.key(a, partition, id))) continue;
         if (equal(u8, &record.reporter, &target.scope.member)) continue;
         const source = try tx.get(scoped.Fields, collection, try scoped.key(a, partition, id)) orelse return error.InvalidResponse;
         const item = try decode(tx, target, source);
         if (!equal(u8, &record.issue.expected, &try item.digest(a)) or record.submitted_ms < item.created_ms or equal(u8, &item.author, &record.reporter)) return error.InvalidResponse;
         if (equal(u8, &item.author, &target.scope.member)) continue;
+        if (try readReview(tx, item)) |assessment| if (equal(u8, &assessment.reviewer, &target.scope.member)) continue;
         cases[count] = .{ .key = key, .item = item, .issue = record.issue, .submitted_ms = record.submitted_ms };
         count += 1;
     }
     return .{ .items = cases[0..count], .next = if (rows.len == community.page_size) last else null };
+}
+const moderation = "moderation_events";
+const withdrawals = "solution_withdrawals";
+const Withdrawal = struct { event: fs.Text };
+const Audit = struct {
+    input: community.Moderation,
+    actor: q.Hash,
+    partition: q.Hash,
+    created_ms: i64,
+};
+
+fn hidden(tx: fs.Transaction, key: []const u8) !bool {
+    return try tx.get(Withdrawal, withdrawals, key) != null;
+}
+
+fn moderate(tx: *fs.Transaction, target: community.Target, input: community.Moderation) !void {
+    if (target.scope.visibility == .private) return error.Forbidden;
+    try input.check();
+    const a = tx.arena;
+    const partition = try target.partition();
+    const actor = target.scope.member;
+    const report_key = std.fmt.bytesToHex(input.report, .lower);
+    const report_doc = try tx.get(scoped.Fields, reports, &report_key) orelse return error.NotFound;
+    const record = try std.json.parseFromSliceLeaky(ReportRecord, a, report_doc.fields.record.stringValue, .{});
+    try record.issue.check();
+    const id = record.issue.solution;
+    if (!equal(u8, &partition, &record.partition) or !equal(u8, &input.solution, &id) or !equal(u8, &input.report, &q.hash(&(partition ++ id ++ record.reporter))) or !equal(u8, report_doc.fields.partition.stringValue, &std.fmt.bytesToHex(partition, .lower))) return error.NotFound;
+    const key = try scoped.key(a, partition, id);
+    const doc = try tx.get(scoped.Fields, collection, key) orelse return error.NotFound;
+    const item = try decode(tx.*, target, doc);
+    if (equal(u8, &actor, &item.author) or equal(u8, &actor, &record.reporter) or equal(u8, &item.author, &record.reporter)) return error.Forbidden;
+    if (!equal(u8, &input.expected, &record.issue.expected) or !equal(u8, &input.expected, &try item.digest(a))) return error.SourceChanged;
+    const now = std.time.milliTimestamp();
+    if (record.submitted_ms < item.created_ms or record.submitted_ms > now) return error.InvalidResponse;
+    if (try tx.get(Evidence, moderation, &report_key)) |saved| {
+        const old = try std.json.parseFromSliceLeaky(Audit, a, saved.fields.record.stringValue, .{});
+        if (!equal(u8, &old.actor, &actor) or old.input.outcome != input.outcome or !equal(u8, old.input.reason, input.reason) or !equal(u8, &old.input.expected, &input.expected) or !equal(u8, &old.input.report, &input.report) or !equal(u8, &old.partition, &partition)) return error.Conflict;
+        return;
+    }
+    if (try hidden(tx.*, key)) return error.Conflict;
+    const prior = try readReview(tx.*, item);
+    if (prior) |r| if (equal(u8, &r.reviewer, &actor)) return error.Forbidden;
+    const audit = Audit{ .input = input, .actor = actor, .partition = partition, .created_ms = now };
+    const entry = .{ .update = .{ .name = try tx.db.name(a, moderation, &report_key), .fields = Evidence{ .record = fs.text(try std.json.Stringify.valueAlloc(a, audit, .{})) } }, .currentDocument = .{ .exists = false } };
+    if (input.outcome == .dismiss) return tx.commit(.{entry});
+    const withdraw = .{ .update = .{ .name = try tx.db.name(a, withdrawals, key), .fields = Withdrawal{ .event = fs.text(&report_key) } }, .currentDocument = .{ .exists = false } };
+    const subject = try roles.subjectOf(tx.*, target.scope.document);
+    const ledger = @import("reputation.zig");
+    const verified = if (prior) |r| r.decision.outcome == .verified else false;
+    const remove = .{ .delete = try rankName(tx.*, item, verified), .currentDocument = .{ .exists = true } };
+    const base = .{ entry, withdraw };
+    if (verified) {
+        const reversal = try ledger.reverseSolution(tx.*, key, item.author, actor, prior.?.subject, now);
+        return ledger.award(tx, base ++ .{remove} ++ reversal, .confirmed_report, &report_key, record.reporter, actor, subject, now);
+    }
+    if (prior == null) return ledger.award(tx, base ++ .{remove}, .confirmed_report, &report_key, record.reporter, actor, subject, now);
+    try ledger.award(tx, base, .confirmed_report, &report_key, record.reporter, actor, subject, now);
 }

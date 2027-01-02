@@ -43,6 +43,7 @@ try {
   let shared = 0;
   let reviews = 0;
   let reports = 0;
+  let resolved = 0;
   const answers = base + "/problems/" + id.slice(0, -2) + "06/solutions";
   const decision = {
     outcome: "verified",
@@ -65,6 +66,16 @@ try {
         if (url.pathname.startsWith(answers)) {
           assert.equal(url.searchParams.get("visibility"), "hunter");
           if (req.method() === "POST") {
+            if (url.pathname === answers + "/" + id + "/moderate") {
+              assert.deepEqual(req.postDataJSON(), {
+                expected: before,
+                report: before,
+                outcome: "dismiss",
+                reason: "Both steps follow.",
+              });
+              resolved++;
+              return route.fulfill({ status: 204 });
+            }
             if (url.pathname === answers + "/" + id + "/report") {
               assert.deepEqual(req.postDataJSON(), {
                 expected: before,
@@ -274,6 +285,7 @@ try {
           json: {
             accepted_corrections: 1,
             verified_solutions: 2,
+            confirmed_reports: 1,
             points: url.searchParams.get("subject") === id ? 8 : null,
           },
         });
@@ -459,6 +471,17 @@ try {
   await panel.getByText("Review the second step").waitFor();
   await panel.getByText("Close reports").click();
   assert.equal(await panel.getByText("Review the second step").count(), 0);
+  await panel.getByText("View reports").click();
+  await panel
+    .getByRole("combobox", { name: "Moderator decision" })
+    .selectOption("dismiss");
+  await panel.getByLabel("Moderator rationale").fill("Both steps follow.");
+  await panel.getByText("Submit moderation decision").click();
+  await panel.getByText("Moderation decision recorded.").waitFor();
+  assert.equal(resolved, 1);
+  await panel.getByText("Hunter solutions").click();
+  await panel.getByText("Show all submissions").click();
+  await panel.getByText("Show recommendations").waitFor();
   await panel.getByText("Show reasoning and answer").click();
   await panel.getByText("Review this solution").click();
   await panel.getByLabel("Assessment of reasoning").fill(decision.reasoning);

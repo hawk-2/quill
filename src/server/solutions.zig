@@ -32,6 +32,15 @@ pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Stor
     if (req.method == .POST) {
         const raw = req.body() orelse return error.BadRequest;
         if (raw.len > 16384) return error.BadRequest;
+        if (std.mem.endsWith(u8, req.url.path, "/moderate")) {
+            const InputCase = struct { report: []const u8, expected: []const u8, outcome: @FieldType(community.Moderation, "outcome"), reason: []const u8 };
+            const data = std.json.parseFromSliceLeaky(InputCase, a, raw, .{}) catch return error.BadRequest;
+            const input = community.Moderation{ .solution = try parseId(req.param("solution")), .report = try expected(data.report), .expected = try expected(data.expected), .outcome = data.outcome, .reason = data.reason };
+            try input.check();
+            _ = try api.perform(api.context, a, target, .{ .moderate = input });
+            res.status = 204;
+            return;
+        }
         if (std.mem.endsWith(u8, req.url.path, "/report")) {
             const ReportInput = struct { expected: []const u8, category: @FieldType(community.Report, "category"), reason: []const u8 };
             const data = std.json.parseFromSliceLeaky(ReportInput, a, raw, .{}) catch return error.BadRequest;
@@ -77,15 +86,19 @@ pub fn serve(api: community.Api, store: @import("../storage/artifacts.zig").Stor
     const items = try api.perform(api.context, a, target, if (recommended) .recommended else .{ .list = cursor });
     if (items.len > community.page_size) return error.InvalidResponse;
     const views = try a.alloc(View, items.len);
+    var shown: usize = 0;
     var last = cursor;
-    for (items, views) |entry, *view| {
+    for (items) |entry| {
         const item = entry.item;
         try item.check(target);
         if (!recommended) if (last) |id| if (std.mem.order(u8, &id, &item.id) != .lt) return error.InvalidResponse;
         last = item.id;
+        if (entry.withdrawn) continue;
+        const view = &views[shown];
+        shown += 1;
         view.* = .{ .id = try a.dupe(u8, &std.fmt.bytesToHex(item.id, .lower)), .mine = std.mem.eql(u8, &scope.member, &item.author), .created_ms = item.created_ms, .body = item.body, .human = if (entry.review) |r| @tagName(r.decision.outcome) else "unreviewed", .digest = try a.dupe(u8, &std.fmt.bytesToHex(try item.digest(a), .lower)), .can_review = entry.can_review, .can_moderate = entry.can_moderate, .decision = if (entry.review) |r| r.decision else null, .reviewed_ms = if (entry.review) |r| r.reviewed_ms else null };
     }
-    try res.json(.{ .items = views, .next = if (!recommended and views.len == community.page_size) views[views.len - 1].id else null, .requires_original = publication.requiresOriginal(), .problem_hash = &std.fmt.bytesToHex(target.problem.content, .lower) }, .{});
+    try res.json(.{ .items = views[0..shown], .next = if (!recommended and items.len == community.page_size) try a.dupe(u8, &std.fmt.bytesToHex(last.?, .lower)) else null, .requires_original = publication.requiresOriginal(), .problem_hash = &std.fmt.bytesToHex(target.problem.content, .lower) }, .{});
 }
 
 fn expected(raw: []const u8) !q.Hash {

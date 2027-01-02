@@ -503,3 +503,9 @@ Local zig build test api local passed 30/30 steps and 82 tests after correcting 
 The moderator view scans up to four reports from the current problem and shared scope, checks each against its immutable solution and excludes the actor's own reports and submissions. Returned cases omit user identifiers. The browser can close or page the queue.
 
 A clean zig build test api local validation-worker wasm passed 36/36 steps and 82 tests, including moderator access, conflict exclusions, cursor ordering and class revocation. Isolated Chromium and typecheck passed. No production role assignment or live access test.
+
+### M7 and M8 — moderation audit and compensating events
+
+Authorized independent moderators can dismiss a case or confirm it and withdraw the exact shared solution. The transaction stores an immutable audit decision, suppresses withdrawn content, removes the recommendation and credits the confirmed report. For verified solutions it checks the original award before creating a compensating event and decrementing both projections. No reviewer, author or reporter may moderate their own case. Appeals and reinstatement remain open.
+
+Local zig build test api local passed 30/30 steps and 82 tests after correcting a misplaced recommendation check. The transport fixture checks forbidden and stale decisions, dismissal, withdrawal, retry, conflicting outcomes, suppression and reversal writes. Bun integration passed seven tests with 112 assertions. Chromium passed local reading, ingestion comparison and simulated cloud moderation. Typecheck and lint passed. Live Firestore transactions remain unverified.

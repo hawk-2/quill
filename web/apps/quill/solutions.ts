@@ -177,6 +177,49 @@ export class ProblemSolutions extends LitElement {
     );
     this.requestUpdate();
   }
+  private adjudicate(record: ReportCase) {
+    return html`<form
+      @submit=${(event: SubmitEvent) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget as HTMLFormElement);
+        void this.run(async () => {
+          if (!this.isConnected || !this.cases?.items.includes(record)) return;
+          const reason = fields.get("reason"),
+            outcome = fields.get("outcome");
+          await this.request(
+            this.url("/" + record.solution + "/moderate"),
+            "POST",
+            { expected: record.digest, report: record.key, outcome, reason },
+          );
+          if (!this.isConnected) return;
+          this.cases = undefined;
+          this.page = undefined;
+          this.message = "Moderation decision recorded.";
+          this.requestUpdate();
+        });
+      }}
+    >
+      <label
+        >Moderator decision<select name="outcome" required>
+          <option value="">Select an action</option>
+          <option value="dismiss">Dismiss report</option>
+          <option value="withdraw">Confirm report and withdraw solution</option>
+        </select></label
+      >
+      <label
+        >Moderator rationale<textarea
+          name="reason"
+          required
+          maxlength="2048"
+        ></textarea>
+      </label>
+      <p>
+        Withdrawal hides the solution and reverses its verification award. This
+        decision is recorded in the audit history.
+      </p>
+      <button>Submit moderation decision</button>
+    </form>`;
+  }
   private reportQueue() {
     if (
       !cloud ||
@@ -219,6 +262,7 @@ export class ProblemSolutions extends LitElement {
                     )}
                   </ol>
                   <p><strong>Answer</strong> ${record.body.answer}</p>
+                  ${this.adjudicate(record)}
                   ${record.body.hints.map(
                     (hint) => html`<p>Hint · ${hint}</p>`,
                   )}

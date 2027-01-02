@@ -197,7 +197,7 @@ The service writes solution_recommendations pointers in the same Firestore commi
 
 ## Personal reputation
 
-GET `/v1/reputation` on the GCP API for the authenticated member's global contribution counts. Add `?subject={subject}` for one subject. There is no user selector. The response includes accepted_corrections, verified_solutions and points. Points are null until the operator sets QUILL_REPUTATION_WEIGHTS to a JSON object with accepted_correction and verified_solution integer weights in 0–65535. Changing weights recalculates points from counts. Scores do not grant privileges.
+GET `/v1/reputation` on the GCP API for the authenticated member's global contribution counts. Add `?subject={subject}` for one subject. There is no user selector. The response includes accepted_corrections, verified_solutions, confirmed_reports and points. Points are null until the operator sets QUILL_REPUTATION_WEIGHTS to a JSON object with accepted_correction and verified_solution integer weights in 0–65535. The optional confirmed_report weight defaults to zero. Changing weights recalculates points from counts. Scores do not grant privileges.
 
 An accepted correction or verified community solution creates a reputation_events record and increments the global and subject reputation_counts documents in the decision transaction. The immutable event key uses the action and decision source key. Retries of a recorded decision do not award again. Only the backend should have access to member identifiers and source records. The counts are derived projections. Earlier decisions require reconciliation before relying on totals.
 
@@ -210,3 +210,11 @@ Each member can file one immutable report per shared solution. Submitters cannot
 ### Restricted report queue
 
 A moderator with current access to a shared problem can request `view=reports` on the solutions collection. The server checks the active revision and class membership inside the read transaction. It scans up to four reports and withholds reports involving the moderator as author or reporter. Responses include an opaque case key, submission time, category, reason and the exact solution content. Reporter and author identifiers stay internal. Pass next as cursor until null even on an empty page. Never log free-text reports.
+
+### Moderation decisions
+
+POST to a shared solution path followed by `/moderate` with report (the opaque case key), expected (the solution digest), outcome (dismiss or withdraw) and reason (1–2048 nonblank UTF-8 bytes). Moderators cannot decide reports involving themselves as reporter, author or prior verifier. The backend checks current scope, identity and case data in the same transaction as the decision.
+
+A dismissal closes that report. Withdrawal hides the submission, drops its recommendation, closes outstanding cases for the submission and awards one confirmed report. If it had earned a verification award, a compensating event reverses that award against the original subject. The backend requires the earlier award to exist. Historical deployments must reconcile missing events first. Original submissions and reviews remain immutable. Full lists can have empty pages after removals. Follow next until null.
+
+The moderation_events and solution_withdrawals collections are backend-only. The moderator's reason and identifier do not appear in the solutions response. Decisions cannot be overwritten through this endpoint. An appeal path remains pending.

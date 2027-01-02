@@ -193,6 +193,23 @@ test("local catalog, authorized WASM reads and persistent operator jobs without 
           });
         expect((await report("")).status).toBe(400);
         expect((await report("Personal details")).status).toBe(403);
+        expect(
+          (await fetch(solutions + "?view=reports", { headers })).status,
+        ).toBe(403);
+        expect(
+          (
+            await fetch(revisionUrl + "/moderate", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                report: "1".repeat(64),
+                expected: entries.items[0].digest,
+                outcome: "withdraw",
+                reason: "Bad data",
+              }),
+            })
+          ).status,
+        ).toBe(403);
         const assess = (answer: string) =>
           fetch(revisionUrl + "/review", {
             method: "POST",
